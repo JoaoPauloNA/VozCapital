@@ -6,11 +6,13 @@ No modo **Original**, o Whisper converte fala em texto. A reescrita opcional usa
 
 ![Reunião com falas sintéticas de duas fontes](Referencias/Interface.png)
 
-## Ditado ao vivo no Mac · 0.3.1
+## Ditado ao vivo no Mac · 0.3.3
 
-Clique no campo de texto e use **⌥ Espaço** para iniciar e terminar. Se clicar em **Iniciar ditado** no app, há quatro segundos para voltar ao campo. A inserção ao vivo requer as permissões de Microfone e Acessibilidade e um campo compatível. [Como configurar e testar](VozCapital-fonte/LIVE.md).
+O atalho padrão **Control + Shift + R** deixa Option + Espaço livre para o Mini. O aplicativo indica o atalho ativo e permite escolher outra combinação em Ajustes. Para iniciar pelo botão, clique em **Iniciar ditado** e volte à caixa de texto em quatro segundos.
 
-O QA verificou a revisão do texto em um controle nativo multilinha com áudio sintético. A compatibilidade com editores externos, inclusive Codex e ChatGPT, ainda precisa de confirmação. No Windows e Linux o texto é inserido ao finalizar.
+No macOS 27.3, peça acesso apenas ao aplicativo de destino. Para conferir a configuração, use **Testar sem microfone** e clique em um campo vazio. O resultado previsto é “Teste” seguido de “Teste local.” no mesmo trecho. O app não envia a mensagem. [Como configurar e testar](VozCapital-fonte/LIVE.md).
+
+Os testes cobrem um controle de texto nativo e um editor web próprio com eventos locais. A escrita em outro processo requer autorização e um campo compatível. Windows e Linux fazem a inserção ao finalizar.
 
 O [servidor MCP](VozCapital-fonte/CLI.md#transcrever-uma-amostra-autorizada) oferece o Whisper local ao cliente apenas com `--allow-transcribe ARQUIVO`. O operador escolhe um WAV de até 60 segundos e 16 MiB ao iniciar o processo. O cliente recebe a transcrição e não pode trocar o arquivo.
 

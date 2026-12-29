@@ -32,8 +32,23 @@ pub fn lock_data() -> Result<std::fs::File, String> {
     })?;
     Ok(file)
 }
-pub fn take_show_request() -> bool {
-    std::fs::remove_file(super::folder().join(".show")).is_ok()
+pub fn take_show_request(ctx: &eframe::egui::Context) -> bool {
+    use std::sync::{OnceLock,atomic::{AtomicBool,Ordering}};
+    static REQUEST:OnceLock<AtomicBool>=OnceLock::new();
+    REQUEST.get_or_init(||{
+        let handle=ctx.clone();
+        let marker=super::folder().join(".show");
+        std::thread::spawn(move || loop{
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            if marker.is_file() && std::fs::remove_file(&marker).is_ok(){
+                if let Some(request)=REQUEST.get(){
+                    request.store(true,Ordering::Release);
+                    handle.request_repaint();
+                }
+            }
+        });
+        AtomicBool::new(false)
+    }).swap(false,Ordering::AcqRel)
 }
 pub fn dispatch() -> Option<eframe::Result> {
     let args: Vec<String> = std::env::args_os()

@@ -183,7 +183,7 @@ impl App {
                         && self.live_error.is_empty()
                     {
                         if let Some(dest) = &mut self.destination {
-                            if let Err(e) = dest.patch(&t) {
+                            if let Err(e) = dest.preview(&t) {
                                 self.live_error = e;
                             }
                         }

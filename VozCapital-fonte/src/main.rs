@@ -10,6 +10,39 @@ mod draw;
 mod live;
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(target_os = "macos")]
+mod permission;
+#[cfg(target_os = "macos")]
+fn codex_panel(ui: &mut egui::Ui) -> bool {
+    const ID: &str = "com.openai.codex";
+    let key = egui::Id::new("codex-trust");
+    let cached = ui
+        .ctx()
+        .data(|d| d.get_temp::<(Instant, Result<bool, String>)>(key));
+    let mut state = match cached {
+        Some((t, v)) if t.elapsed() < Duration::from_secs(2) => v,
+        _ => {
+            let v = permission::status(ID);
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(key, (Instant::now(), v.clone())));
+            v
+        }
+    };
+    ui.horizontal_wrapped(|ui| {
+        if !matches!(state, Ok(true)) && ui.button("Autorizar ChatGPT / Codex").clicked() {
+            state = permission::request(ID);
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(key, (Instant::now(), state.clone())));
+        }
+        ui.label(match &state {
+            Ok(true) => "ChatGPT / Codex • Acessibilidade permitida",
+            Ok(false) => "ChatGPT / Codex • pendente. Autorize e volte ao painel.",
+            Err(e) => e.as_str(),
+        });
+    });
+    matches!(state, Ok(true))
+}
+
 #[cfg(not(target_os = "macos"))]
 #[path = "platform.rs"]
 mod mac;
@@ -279,6 +312,10 @@ struct App {
     destination: Option<mac::Session>,
     live_error: String,
     countdown: Option<Instant>,
+    field_test: bool,
+    key_active: bool,
+    #[cfg(target_os = "macos")]
+    sample: Option<(Instant, mac::Session)>,
     capture: Capture,
     settings_menu: bool,
     return_page: usize,
@@ -335,8 +372,45 @@ impl App {
         }
         db.context.normalize_modes();
         db.hotkey = db.hotkey.min(mac::KEYS.len() - 1);
+        let mut key_active = true;
+        #[cfg(target_os = "macos")]
+        {
+            let requested = db.hotkey;
+            let migrate = !db.key_migrated && requested == 0;
+            let first = if migrate { 3 } else { requested };
+            if let Some(i) = live::choose_key(first, |i| menu.key(i).is_ok()) {
+                if first != i || migrate {
+                    notice = format!(
+                        "{} Atalho ativo {}. Altere em Ajustes › Ditado.",
+                        if first != i {
+                            "Atalho ocupado."
+                        } else {
+                            "Atalho migrado para evitar conflito com o Mini."
+                        },
+                        mac::KEYS[i]
+                    );
+                }
+                db.hotkey = i;
+                if !db.key_migrated || requested != i {
+                    db.key_migrated = true;
+                    if !locked {
+                        if let Err(e) = db.save(&folder()) {
+                            notice = format!("Falha ao salvar atalho. {e}");
+                        }
+                    }
+                }
+            } else {
+                key_active = false;
+                notice = format!(
+                    "Atalho {} indisponível. Use o botão ou escolha outro em Ajustes.",
+                    mac::KEYS[requested]
+                );
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
         if let Err(e) = menu.key(db.hotkey) {
-            notice = e
+            key_active = false;
+            notice = e;
         }
         Self {
             db,
@@ -355,6 +429,10 @@ impl App {
             destination: None,
             live_error: String::new(),
             countdown: None,
+            field_test: false,
+            key_active,
+            #[cfg(target_os = "macos")]
+            sample: None,
             query: String::new(),
             expanded: None,
             dirty: false,
@@ -487,7 +565,7 @@ impl App {
                 }
                 #[cfg(target_os = "macos")]
                 if self.target > 0 && self.target != std::process::id() as i32 && self.db.paste {
-                    match mac::Session::open(self.target) {
+                    match mac::Session::open(self.target, self.db.compatible) {
                         Ok(v) => self.destination = Some(v),
                         Err(e) => self.live_error = e,
                     }
@@ -996,10 +1074,29 @@ impl App {
     fn dashboard(&mut self, ui: &mut egui::Ui) {
         #[cfg(target_os = "macos")]
         if self.db.paste && !self.db.meeting {
-            if !mac::trusted() {
-                ui.label("Inserção ao vivo requer Acessibilidade. Confira Ajustes › Ditado ou use Copiar após transcrever.");
-            } else {
-                metadata(ui,"Clique no editor e use o atalho. Pelo botão, você tem quatro segundos para posicionar o cursor.");
+            if !codex_panel(ui) {
+                if ui.button("Abrir Acessibilidade").clicked() {
+                    let _=Command::new("open").arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility").spawn();
+                }
+            }
+            {
+                metadata(
+                    ui,
+                    "O acesso é verificado no campo escolhido após quatro segundos.",
+                );
+                if self.phase == Phase::Idle
+                    && self.countdown.is_none()
+                    && self.sample.is_none()
+                    && ui
+                        .button("Testar sem microfone • escreve ‘Teste local.’ em 4 s")
+                        .clicked()
+                {
+                    self.field_test = true;
+                    self.countdown = Some(Instant::now() + Duration::from_secs(4));
+                }
+                if self.sample.is_some() {
+                    ui.label("Teste em andamento • mantenha o cursor no campo.");
+                }
             }
         }
         if !self.studio.preview.is_empty() {
@@ -1016,7 +1113,11 @@ impl App {
                 } else {
                     INK
                 }));
-                cols[0].strong(mac::KEYS[self.db.hotkey]);
+                cols[0].strong(if self.key_active {
+                    mac::KEYS[self.db.hotkey]
+                } else {
+                    "Sem atalho"
+                });
                 metadata(&mut cols[1], "Microfone");
                 cols[1].strong(if self.db.input.is_empty() {
                     "Padrão do sistema"
@@ -1056,6 +1157,7 @@ impl App {
                         if self.countdown.is_some() {
                             self.countdown = None;
                         } else {
+                            self.field_test = false;
                             self.countdown = Some(Instant::now() + Duration::from_secs(4));
                         }
                     } else {
@@ -1192,10 +1294,12 @@ impl App {
             }
             _ => {
                 ui.heading("Ditado");
-                #[cfg(target_os="macos")]
-                ui.label("Para ditar no Codex ou ChatGPT, clique no campo e use o atalho configurado. Pelo botão, clique no campo em até quatro segundos. A prévia é editável no destino somente se o editor aceitar Acessibilidade.");
-                #[cfg(target_os="macos")]
-                ui.label("No Codex ou ChatGPT, clique no campo e use ⌥ Espaço para iniciar e parar. Pelo botão, clique no destino em quatro segundos. Campos sem edição acessível exigem cópia manual. Cancelar só restaura se o trecho ainda for seu.");
+                #[cfg(target_os = "macos")]
+                {
+                    ui.label("Clique no campo e use o atalho exibido em Ajustes. Pelo botão, volte ao editor em quatro segundos.");
+                    self.dirty|=ui.checkbox(&mut self.db.compatible,"Compatibilidade Electron • permitir AXValue apenas em campo vazio sem escrita direta").changed();
+                    ui.label("Use um campo vazio de texto simples. Revisões divergentes interrompem a escrita. Cancelar mantém o trecho nesse modo.");
+                }
                 if self.db.context.restore {
                     self.dirty |= ui
                         .add(
@@ -1299,11 +1403,13 @@ impl App {
                         .show_ui(ui, |ui| {
                             for (i, k) in mac::KEYS.iter().enumerate() {
                                 if ui.selectable_label(i == self.db.hotkey, *k).clicked()
-                                    && i != self.db.hotkey
+                                    && (i != self.db.hotkey || !self.key_active)
                                 {
                                     match self.menu.key(i) {
                                         Ok(()) => {
                                             self.db.hotkey = i;
+                                            self.key_active = true;
+                                            self.db.key_migrated = true;
                                             self.dirty = true;
                                             self.notice.clear();
                                         }
@@ -1336,11 +1442,9 @@ impl App {
                     "Integração indisponível nesta sessão. Use o histórico para copiar."
                 });
                 #[cfg(target_os = "macos")]
-                ui.label(if mac::trusted() {
-                    "Acessibilidade autorizada"
-                } else {
-                    "Acessibilidade pendente para colar automaticamente"
-                });
+                {
+                    codex_panel(ui);
+                }
                 #[cfg(target_os="macos")]
                 ui.horizontal(|ui|{
                     for (title,url) in [("Microfone","Microphone"),("Acessibilidade","Accessibility"),("Entrada de som","Sound-Settings.extension")]{if ui.button(title).clicked(){
@@ -1382,7 +1486,7 @@ impl App {
                 ui.separator();
                 metadata(
                     ui,
-                    "VozCapital   /   0.3.1     •     Whisper Base + Qwen2.5",
+                    "VozCapital   /   0.3.3     •     Whisper Base + Qwen2.5",
                 );
             }
         }
@@ -1398,9 +1502,9 @@ impl App {
             [
                 if self.db.mini { 435. } else { 625. },
                 if self.studio.preview.is_empty() && self.live_error.is_empty() {
-                    68.
+                    96.
                 } else {
-                    138.
+                    172.
                 },
             ]
         };
@@ -1425,15 +1529,33 @@ impl App {
                 )
                 .show(ctx, |ui| {
                     *ui.visuals_mut() = egui::Visuals::dark();
+                    #[cfg(target_os = "macos")]
+                    if !self.chooser && !self.discard {
+                        let state = self
+                            .destination
+                            .as_ref()
+                            .map(|d| d.status())
+                            .unwrap_or("Sem campo confirmado");
+                        ui.small(format!(
+                            "{} • {} • {}",
+                            if self.phase == Phase::Listening {
+                                "Capturando"
+                            } else {
+                                "Processando"
+                            },
+                            if self.destination.is_some() && self.live_error.is_empty() {
+                                "Destino autorizado"
+                            } else {
+                                "Destino sem confirmação"
+                            },
+                            state
+                        ));
+                    }
                     if !self.live_error.is_empty() && !self.discard && !self.chooser {
                         ui.add(egui::Label::new(&self.live_error).truncate())
                             .on_hover_text(&self.live_error);
                     }
-                    if self.live_error.is_empty()
-                        && !self.studio.preview.is_empty()
-                        && !self.chooser
-                        && !self.discard
-                    {
+                    if !self.studio.preview.is_empty() && !self.chooser && !self.discard {
                         ui.add(egui::Label::new(&self.studio.preview).truncate())
                             .on_hover_text(&self.studio.preview);
                     }
@@ -1579,17 +1701,62 @@ impl eframe::App for App {
                 "Clique no campo do Codex, ChatGPT ou editor em {} s. Esc cancela.",
                 left.as_secs() + 1
             );
+            #[cfg(target_os = "macos")]
+            if self.field_test {
+                self.notice = format!(
+                    "Teste sem microfone • clique em um campo vazio em {} s. Esc cancela.",
+                    left.as_secs() + 1
+                );
+            }
             if left.is_zero() {
                 self.countdown = None;
                 if self.phase == Phase::Idle
                     && mac::front() > 0
                     && mac::front() != std::process::id() as i32
                 {
+                    #[cfg(target_os = "macos")]
+                    if self.field_test {
+                        self.field_test = false;
+                        match mac::Session::open(mac::front(), self.db.compatible).and_then(
+                            |mut d| {
+                                d.test_empty()?;
+                                d.preview("Teste")?;
+                                Ok(d)
+                            },
+                        ) {
+                            Ok(d) => {
+                                self.notice = d.status().into();
+                                self.sample = Some((Instant::now(), d));
+                            }
+                            Err(e) => self.notice = e,
+                        }
+                    } else {
+                        self.toggle()
+                    }
+                    #[cfg(not(target_os = "macos"))]
                     self.toggle()
                 } else {
                     self.notice = "Escolha um campo em outro app antes de iniciar.".into()
                 }
             }
+        }
+        #[cfg(target_os = "macos")]
+        if let Some((time, mut dest)) = self.sample.take() {
+            if !dest.tick() {
+                self.notice = "Foco alterado. Teste interrompido.".into();
+            } else if time.elapsed() >= Duration::from_millis(1300) {
+                self.notice = match dest.patch("Teste local.") {
+                    Ok(()) => format!(
+                        "{} • teste concluído. Remova o trecho de teste.",
+                        dest.status()
+                    ),
+                    Err(e) => e,
+                }
+            } else {
+                self.sample = Some((time, dest));
+            }
+            ctx.request_repaint_after(Duration::from_millis(50));
+            return;
         }
         #[cfg(target_os = "macos")]
         if let Some(destination) = &mut self.destination {
@@ -1600,7 +1767,7 @@ impl eframe::App for App {
         if !matches!(self.page, 5 | 8 | 9) {
             self.settings_menu = false;
         }
-        if cli::take_show_request() {
+        if cli::take_show_request(ctx) {
             self.visible = true;
             mac::show();
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
@@ -1871,7 +2038,7 @@ impl eframe::App for App {
                         self.stop_playing();
                         std::process::exit(0)
                     }
-                    metadata(ui, "VozCapital  ·  0.3.1");
+                    metadata(ui, "VozCapital  ·  0.3.3");
                     ui.separator();
                     if !self.settings_menu && nav(ui, FOOTER, self.page) {
                         self.settings_menu = true;

@@ -56,7 +56,7 @@ extern "C" {
 }
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
-    fn AXIsProcessTrusted() -> bool;
+
     fn CGEventCreateKeyboardEvent(source: Handle, key: u16, down: bool) -> Handle;
     fn CGEventSetFlags(event: Handle, flags: u64);
     fn CGEventPostToPid(pid: i32, event: Handle);
@@ -245,9 +245,7 @@ impl Menu {
         }
     }
 }
-pub fn trusted() -> bool {
-    unsafe { AXIsProcessTrusted() }
-}
+
 pub fn front() -> i32 {
     unsafe {
         let w: id = msg_send![class!(NSWorkspace), sharedWorkspace];
@@ -268,7 +266,7 @@ pub fn copy(text: &str) -> bool {
     }
 }
 pub fn paste(pid: i32) -> bool {
-    if pid <= 0 || pid == std::process::id() as i32 || !trusted() {
+    if pid <= 0 || pid == std::process::id() as i32 || target_access(pid).is_err() {
         return false;
     }
     // Never reactivate a previous editor if the user has changed applications.
@@ -362,7 +360,7 @@ pub struct Restore {
 }
 impl Restore {
     pub fn schedule(pid: i32, text: &str, delay: u64) -> Result<Self, String> {
-        if pid <= 0 || front() != pid || !trusted() {
+        if pid <= 0 || front() != pid || target_access(pid).is_err() {
             return Err("Confira o foco e a Acessibilidade. Use Copiar no histórico.".into());
         }
         unsafe {
@@ -603,8 +601,20 @@ pub fn window_visible(yes: bool) {
     }
 }
 
-// AXSelectedText only replaces the bounded selection. Never set AXValue or
-// obtain the document value. Every retained AX object is main-thread owned.
+// Check the specific grant before accessing the focused field.
+pub fn target_access(pid: i32) -> Result<(), String> {
+    let app = bundle(pid);
+    if app.is_empty() {
+        return Err("Destino sem identificador. Use Copiar.".into());
+    }
+    if crate::permission::status(&app)? {
+        Ok(())
+    } else if app=="com.openai.codex" {
+        Err("Acessibilidade pendente para ChatGPT / Codex. Use Autorizar no painel.".into())
+    } else {
+        Err("Acessibilidade pendente para o editor escolhido. Confira Ajustes e use Copiar.".into())
+    }
+}
 mod dictation {
     use super::*;
     use crate::live::{Dictation, Field};
@@ -743,6 +753,19 @@ mod dictation {
                 Ok(())
             }
         }
+        fn subrole(&self) -> Result<String, String> {
+            unsafe {
+                let key = name("AXSubrole");
+                let mut v = null_mut();
+                let err = AXUIElementCopyAttributeValue(self.0, key, &mut v);
+                let _: () = msg_send![key, release];
+                match err {
+                    0 => own(v)?.as_text(),
+                    -25205 | -25212 => Ok(String::new()),
+                    _ => Err(INCOMPAT.into()),
+                }
+            }
+        }
         fn editable(&self) -> bool {
             let Ok(role) = self.get("AXRole").and_then(|v| v.as_text()) else {
                 return false;
@@ -753,14 +776,12 @@ mod dictation {
             ) {
                 return false;
             }
-            let sub = self
-                .get("AXSubrole")
-                .and_then(|v| v.as_text())
-                .unwrap_or_default();
+            let Ok(sub) = self.subrole() else {
+                return false;
+            };
             !sub.to_ascii_lowercase().contains("secure")
                 && !sub.to_ascii_lowercase().contains("password")
-                && self.writable("AXSelectedTextRange")
-                && self.writable("AXSelectedText")
+                && role != "AXWebArea"
         }
     }
     struct Destination {
@@ -768,6 +789,8 @@ mod dictation {
         app: Owned,
         field: Owned,
         window: Owned,
+        expected: String,
+        direct: bool,
         other: usize,
         left: String,
         right: String,
@@ -775,8 +798,8 @@ mod dictation {
     impl Destination {
         fn focused(&self) -> bool {
             unsafe {
-                trusted()
-                    && front() == self.pid
+                front() == self.pid
+                    && target_access(self.pid).is_ok()
                     && self
                         .app
                         .get("AXFocusedUIElement")
@@ -785,13 +808,15 @@ mod dictation {
                         .app
                         .get("AXFocusedWindow")
                         .is_ok_and(|w| CFEqual(w.0, self.window.0) != 0)
+                    && self.field.editable()
             }
         }
         fn matches(&self, at: usize, old: &str) -> bool {
             let n = old.encode_utf16().count();
             let l = self.left.encode_utf16().count();
             let r = self.right.encode_utf16().count();
-            self.field.count() == Ok(self.other + n)
+            self.focused()
+                && self.field.count() == Ok(self.other + n)
                 && self
                     .field
                     .read(Range {
@@ -802,6 +827,48 @@ mod dictation {
         }
     }
     impl Field for Destination {
+        fn direct(&self) -> bool {
+            self.direct
+        }
+        fn unicode(&mut self, delta: &str) -> bool {
+            // Only this session owns the complete, initially empty plain field.
+            if self.direct || self.other != 0 || !self.focused() {
+                return false;
+            }
+            let Ok(range) = self.field.selection() else {
+                return false;
+            };
+            if range.len != 0 || range.start < 0 || self.field.count() != Ok(range.start as usize) {
+                return false;
+            }
+            let Ok(old) = self.field.read(Range {
+                start: 0,
+                len: range.start,
+            }) else {
+                return false;
+            };
+            if old != self.expected {
+                return false;
+            }
+            let text = format!("{old}{delta}");
+            unsafe {
+                let value = name(&text);
+                let result = self.focused()
+                    && self.field.selection() == Ok(range)
+                    && self.field.count() == Ok(range.start as usize)
+                    && self.field.read(Range {
+                        start: 0,
+                        len: range.start,
+                    }) == Ok(old)
+                    && self.focused()
+                    && self.field.put("AXValue", value.cast()).is_ok();
+                let _: () = msg_send![value, release];
+                if result {
+                    self.expected = text;
+                }
+                result
+            }
+        }
         fn check(&self, at: usize, old: &str, initial: bool) -> bool {
             let len = old.encode_utf16().count() as isize;
             let want = if initial {
@@ -829,6 +896,9 @@ mod dictation {
                 }
                 let select = |r: Range| -> Result<(), String> {
                     let arg = own(AXValueCreate(4, (&r as *const Range).cast()))?;
+                    if !self.focused() {
+                        return Err(INCOMPAT.into());
+                    }
                     self.field.put("AXSelectedTextRange", arg.0)
                 };
                 if before != range {
@@ -839,7 +909,11 @@ mod dictation {
                     return Err(INCOMPAT.into());
                 }
                 let value = name(text);
-                let result = self.field.put("AXSelectedText", value.cast());
+                let result = if self.focused() {
+                    self.field.put("AXSelectedText", value.cast())
+                } else {
+                    Err(INCOMPAT.into())
+                };
                 let _: () = msg_send![value, release];
                 if result.is_err()
                     && self.focused()
@@ -858,14 +932,12 @@ mod dictation {
         previous: String,
     }
     impl Session {
-        pub fn open(pid: i32) -> Result<Self, String> {
+        pub fn open(pid: i32, compatible: bool) -> Result<Self, String> {
             unsafe {
-                if !trusted() {
-                    return Err("Acessibilidade pendente. Abra Ajustes do Sistema › Privacidade e Segurança › Acessibilidade. A transcrição ficará no app.".into());
-                }
                 if pid <= 0 || pid == std::process::id() as i32 || front() != pid {
                     return Err("Foque o campo de destino antes de ditar.".into());
                 }
+                target_access(pid)?;
                 let app = own(AXUIElementCreateApplication(pid))?;
                 AXUIElementSetMessagingTimeout(app.0, 0.18);
                 let field = app.get("AXFocusedUIElement")?;
@@ -879,6 +951,11 @@ mod dictation {
                 let count = field.count()?;
                 if len > 4096 || at + len > count {
                     return Err(INCOMPAT.into());
+                }
+                let direct =
+                    field.writable("AXSelectedTextRange") && field.writable("AXSelectedText");
+                if !direct && (!compatible || count != 0 || !field.writable("AXValue")) {
+                    return Err("Sem escrita direta. Ative Compatibilidade em Ditado e use um campo vazio com AXValue gravável.".into());
                 }
                 let previous = field.read(range)?;
                 let l = at.min(16);
@@ -896,6 +973,8 @@ mod dictation {
                     app,
                     field,
                     window,
+                    expected: String::new(),
+                    direct,
                     other: count - len,
                     left,
                     right,
@@ -907,6 +986,26 @@ mod dictation {
                 Ok(Self { d, field, previous })
             }
         }
+        pub fn test_empty(&self) -> Result<(), String> {
+            if self.field.other == 0 && self.previous.is_empty() {
+                Ok(())
+            } else {
+                Err("Teste requer campo vazio.".into())
+            }
+        }
+        pub fn status(&self) -> &'static str {
+            if !self.d.active() {
+                return "Inserção suspensa • confira a prévia";
+            }
+            if self.field.direct {
+                "Campo confirmado • AX direto"
+            } else {
+                "Campo vazio • compatibilidade AX"
+            }
+        }
+        pub fn preview(&mut self, text: &str) -> Result<(), String> {
+            self.d.preview(&mut self.field, text)
+        }
         pub fn tick(&mut self) -> bool {
             if self.d.active() && !self.field.focused() {
                 self.d.invalidate();
@@ -917,6 +1016,11 @@ mod dictation {
             self.d.patch(&mut self.field, text)
         }
         pub fn cancel(mut self) -> Result<(), String> {
+            if !self.field.direct && self.d.modified() {
+                return Err(
+                    "Prévia mantida para proteger o campo compatível. Revise manualmente.".into(),
+                );
+            }
             if self.d.modified() {
                 self.d.patch(&mut self.field, &self.previous)?;
             }

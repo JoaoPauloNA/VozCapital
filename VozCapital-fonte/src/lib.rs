@@ -91,6 +91,8 @@ pub struct Data {
     pub sound: bool,
     pub dark: bool,
     pub hotkey: usize,
+    pub key_migrated: bool,
+    pub compatible: bool,
     pub history: bool,
     pub input: String,
     pub hold: bool,
@@ -113,7 +115,9 @@ impl Default for Data {
             keep: true,
             sound: false,
             dark: true,
-            hotkey: 0,
+            hotkey: if cfg!(target_os = "macos") { 3 } else { 0 },
+            key_migrated: false,
+            compatible: false,
             history: true,
             input: String::new(),
             hold: false,
@@ -386,11 +390,21 @@ impl Entry {
         if clean.is_empty() || clean.contains([':', '\n', '\r']) {
             return Err("Informe um nome sem dois-pontos ou quebras de linha.".into());
         }
-        let name=old.trim();
-        if clean.contains(['[',']'])||!self.turns.lines().any(|l|speaker(l)==Some(name)){return Err("Fonte ausente ou nome inválido.".into())}
-        self.turns=self.turns.split_inclusive('\n').map(|line|{
-          if speaker(line)==Some(name){format!("{clean}{}",&line[name.len()..])}else{line.into()}
-        }).collect();
+        let name = old.trim();
+        if clean.contains(['[', ']']) || !self.turns.lines().any(|l| speaker(l) == Some(name)) {
+            return Err("Fonte ausente ou nome inválido.".into());
+        }
+        self.turns = self
+            .turns
+            .split_inclusive('\n')
+            .map(|line| {
+                if speaker(line) == Some(name) {
+                    format!("{clean}{}", &line[name.len()..])
+                } else {
+                    line.into()
+                }
+            })
+            .collect();
         self.text = self.turns.clone();
         Ok(())
     }
@@ -399,23 +413,32 @@ impl Entry {
 mod agenda;
 pub use agenda::*;
 
-pub fn speaker(line:&str)->Option<&str>{
- let (head,_) = line.split_once("]:").and_then(|(p,_)|p.rsplit_once(" [")).or_else(||line.split_once(':'))?;
- Some(head)
+pub fn speaker(line: &str) -> Option<&str> {
+    let (head, _) = line
+        .split_once("]:")
+        .and_then(|(p, _)| p.rsplit_once(" ["))
+        .or_else(|| line.split_once(':'))?;
+    Some(head)
 }
-pub fn references(raw:&str,turns:&str)->String{
- if turns.trim().is_empty()||turns.trim()==raw.trim(){raw.to_owned()}else{format!("{turns}\n\nTexto integral por fonte\n{raw}")}
+pub fn references(raw: &str, turns: &str) -> String {
+    if turns.trim().is_empty() || turns.trim() == raw.trim() {
+        raw.to_owned()
+    } else {
+        format!("{turns}\n\nTexto integral por fonte\n{raw}")
+    }
 }
-pub fn join_turns(first:&str,second:&str)->Result<String,String>{
- let parse=|line:&str|->Option<(String,String,String,String)>{
- let (head,t)=line.split_once("]:")?;
- let (who,time)=head.rsplit_once(" [")?;
- let (a,b)=time.split_once('–')?;
- Some((who.into(),a.into(),b.into(),t.trim().into()))
- };
- match (parse(first),parse(second)){
- (Some((who,a,_,ta)),Some((other,_,b,tb))) if who==other=>{Ok(format!("{who} [{a}–{b}]: {ta} {tb}"))},
- (None,None) if !second.contains(':')=>Ok(format!("{first} {}",second.trim())),
- _=>Err("Agrupe os dois turnos na mesma pessoa e fonte antes de unir.".into())
- }
+pub fn join_turns(first: &str, second: &str) -> Result<String, String> {
+    let parse = |line: &str| -> Option<(String, String, String, String)> {
+        let (head, t) = line.split_once("]:")?;
+        let (who, time) = head.rsplit_once(" [")?;
+        let (a, b) = time.split_once('–')?;
+        Some((who.into(), a.into(), b.into(), t.trim().into()))
+    };
+    match (parse(first), parse(second)) {
+        (Some((who, a, _, ta)), Some((other, _, b, tb))) if who == other => {
+            Ok(format!("{who} [{a}–{b}]: {ta} {tb}"))
+        }
+        (None, None) if !second.contains(':') => Ok(format!("{first} {}", second.trim())),
+        _ => Err("Agrupe os dois turnos na mesma pessoa e fonte antes de unir.".into()),
+    }
 }

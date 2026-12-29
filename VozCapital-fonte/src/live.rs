@@ -1,5 +1,20 @@
 // AX and AppKit offsets count UTF-16 code units, not bytes or scalar values.
+pub fn choose_key(first: usize, mut register: impl FnMut(usize) -> bool) -> Option<usize> {
+    [first, 3, 1, 2].into_iter().enumerate().find_map(|(n, i)| {
+        if (n > 0 && i == first) || !register(i) {
+            None
+        } else {
+            Some(i)
+        }
+    })
+}
 pub trait Field {
+    fn direct(&self) -> bool {
+        true
+    }
+    fn unicode(&mut self, _text: &str) -> bool {
+        false
+    }
     fn check(&self, at: usize, old: &str, initial: bool) -> bool;
     fn replace(&mut self, at: usize, old: &str, text: &str) -> Result<(), String>;
 }
@@ -26,6 +41,24 @@ impl Dictation {
                     .into(),
             );
         }
+        if !f.direct() {
+            self.lost = true;
+            if (self.initial && !self.old.is_empty()) || text.chars().any(char::is_control) {
+                return Err(
+                    "Use um cursor sem seleção e uma única linha. Confira a prévia.".into(),
+                );
+            }
+            let Some(delta) = text.strip_prefix(&self.old) else {
+                return Err("Revisão incompatível. Confira o trecho antes de copiar.".into());
+            };
+            if !delta.is_empty() && (!f.unicode(delta) || !f.check(self.at, text, false)) {
+                return Err("Digitação não confirmada. Confira a prévia.".into());
+            }
+            self.initial = false;
+            self.old = text.into();
+            self.lost = false;
+            return Ok(());
+        }
         if self.old == text {
             return Ok(());
         }
@@ -41,6 +74,13 @@ impl Dictation {
         self.initial = false;
         self.lost = false;
         Ok(())
+    }
+    pub fn preview(&mut self, f: &mut impl Field, text: &str) -> Result<(), String> {
+        if f.direct() {
+            return self.patch(f, text);
+        }
+        let stable = text.trim_end_matches(|c: char| c.is_ascii_punctuation() || c.is_whitespace());
+        self.patch(f, stable)
     }
     pub fn active(&self) -> bool {
         !self.lost

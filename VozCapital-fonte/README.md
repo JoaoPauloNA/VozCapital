@@ -4,9 +4,9 @@ O VozCapital converte fala em texto no Mac com Whisper Base multilíngue. Para e
 
 ## Ditar em um editor
 
-1. Abra **Ajustes** no VozCapital. Escolha o idioma e confira o atalho. O padrão é **⌥ Espaço**. Se outro aplicativo já usar essa combinação, escolha outra. Para mudar o microfone, selecione a entrada padrão em **Ajustes do Sistema → Som → Entrada**.
-2. Para ditar, permita o uso do **Microfone** quando o macOS pedir. Para inserir ao vivo no campo, habilite também **VozCapital** em **Ajustes do Sistema → Privacidade e Segurança → Acessibilidade**. Você pode revisar ou revogar cada autorização nessa tela de privacidade. Após mover ou recompilar o aplicativo, confira se a autorização ainda aponta para a versão em uso.
-3. Coloque o cursor no editor de destino. Pressione **⌥ Espaço** uma vez, fale e pressione novamente para concluir. A janela flutuante mostra o nível do áudio e a duração. Use **Cancelar** para descartar a captura. A partir de 30 segundos o app pede confirmação. Esc funciona com foco na janela de captura.
+1. Abra **Ajustes** no VozCapital. Escolha o idioma e confira o atalho. O padrão é **⌃ ⇧ R**. Se outro aplicativo já usar essa combinação, escolha outra. Para mudar o microfone, selecione a entrada padrão em **Ajustes do Sistema → Som → Entrada**.
+2. Para ditar, permita o uso do **Microfone** quando o macOS pedir. Para escrever no ChatGPT / Codex, clique em **Autorizar ChatGPT / Codex** no painel e confirme o destino no macOS. Confira o estado ao voltar. Consulte [Acessibilidade por aplicativo](LIVE.md).
+3. Coloque o cursor no editor de destino. Pressione o atalho exibido uma vez, fale e pressione novamente para concluir. A janela flutuante mostra o nível do áudio e a duração. Use **Cancelar** para descartar a captura. A partir de 30 segundos o app pede confirmação. Esc funciona com foco na janela de captura.
 4. Mantenha o cursor no campo até o fim da transcrição. No macOS, o VozCapital usa a Acessibilidade para verificar a janela, o campo e a seleção antes de substituir a prévia. Mudar para outro campo do mesmo aplicativo interrompe a inserção. Se faltar autorização ou o editor recusar a escrita, confira o trecho já inserido e use **Copiar** e ⌘ V manualmente. Veja o [guia de ditado](LIVE.md).
 
 Para gravar dentro do próprio VozCapital, clique em **Iniciar ditado** e depois em **Parar**. Use o menu **VC** na barra de menus para reabrir a janela, mudar o modo, iniciar ou cancelar um ditado, importar áudio e encerrar. Fechar a janela mantém o aplicativo na barra de menus.
@@ -129,4 +129,13 @@ Na pasta dos fontes, execute `../VozCapital.app/Contents/MacOS/VozCapital mcp --
 
 ## Ditado no campo de origem no macOS
 
-Posicione o cursor na mensagem e pressione ⌥ Espaço, ou inicie pelo botão e volte ao campo em até quatro segundos. Pressione o atalho novamente para concluir. A inserção ao vivo depende de Acessibilidade e suporte do editor. Se o campo recusar a escrita, copie o resultado manualmente. Consulte o [guia de ditado](LIVE.md) para cancelamento, permissões, limitações e teste isolado.
+Posicione o cursor na mensagem e pressione o atalho exibido, ou inicie pelo botão e volte ao campo em até quatro segundos. Pressione o atalho novamente para concluir. A inserção ao vivo depende de Acessibilidade e suporte do editor. Se o campo recusar a escrita, copie o resultado manualmente. Consulte o [guia de ditado](LIVE.md) para cancelamento, permissões, limitações e teste isolado.
+
+Na atualização para 0.3.2, o macOS migra Option Espaço para Control Shift R. A escolha pode ser revertida em Ajustes. Confira o atalho ativo no painel. Com Acessibilidade autorizada e inserção ligada, use **Testar sem microfone** e clique em um campo vazio em quatro segundos. O [guia de ditado](LIVE.md) descreve a compatibilidade optativa para Electron.
+## Acessibilidade por aplicativo no macOS 27.3
+
+Na tela Ditado, ative a inserção ao vivo e escolha **Autorizar ChatGPT / Codex**. O pedido identifica exclusivamente com.openai.codex. Confira o nome do destino na caixa do sistema antes de decidir. Volte ao painel e aguarde a atualização do estado. Uma autorização para outro editor não confirma acesso ao Codex. A consulta automática é silenciosa.
+
+Se o sistema não oferecer autorização específica, abra Ajustes do Sistema › Privacidade e Segurança › Acessibilidade e confira o VozCapital e o destino. Se o acesso continuar sem confirmação, use **Copiar**. Para verificar a inserção, clique em **Testar sem microfone** e foque um campo vazio no aplicativo escolhido durante os quatro segundos. Confira a prévia e o resultado final antes de remover o teste.
+
+Ao iniciar e antes de cada escrita, o VozCapital consulta silenciosamente o identificador do aplicativo em foco. No macOS 27.3, cada destino exige acesso próprio. Uma consulta inconclusiva bloqueia a escrita. Em sistemas anteriores sem essa API, vale a autorização tradicional. O botão de autorização é exclusivo do ChatGPT / Codex.
