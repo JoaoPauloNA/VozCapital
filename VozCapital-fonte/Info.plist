@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIconFile</key><string>VozCapital.icns</string>
+<key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>public.audio</string><string>public.movie</string><string>public.png</string><string>public.jpeg</string></array></dict></array>
+<key>CFBundleExecutable</key><string>VozCapital</string>
+<key>CFBundleIdentifier</key><string>br.local.vozcapital</string>
+<key>CFBundleName</key><string>VozCapital</string>
+<key>CFBundleDisplayName</key><string>VozCapital</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>0.3.0</string>
+<key>LSMinimumSystemVersion</key><string>12.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>O VozCapital usa o microfone para converter sua fala em texto localmente durante o ditado.</string>
+<key>NSPrincipalClass</key><string>NSApplication</string>
+<key>NSScreenCaptureUsageDescription</key><string>O VozCapital captura áudio do sistema somente quando você inclui essa fonte na reunião.</string>
+<key>NSAudioCaptureUsageDescription</key><string>O VozCapital usa áudio de aplicativos para transcrever reuniões localmente.</string>
+</dict></plist>

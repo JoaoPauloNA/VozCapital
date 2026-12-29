@@ -1,0 +1,67 @@
+# Terminal e integrações locais
+
+Abra o Terminal na pasta que contém VozCapital.app e execute em Bash ou Zsh.
+
+```bash
+voz="$PWD/VozCapital.app/Contents/MacOS/VozCapital"
+"$voz" --help
+"$voz" doctor
+"$voz" --check
+"$voz" --transcribe Exemplo.wav
+"$voz" transcribe Exemplo.wav auto
+"$voz" transcribe Exemplo.wav translate:pt
+```
+
+A transcrição local escreve texto na saída padrão. O idioma padrão é português. Use auto para detectar ou translate:auto para obter inglês. VOZ_MODEL indica o diretório do Whisper e VOZ_LLM indica o diretório do Qwen. Os comandos de histórico usam VOZ_DATA ou a pasta Library/Application Support/VozCapital da conta atual. Para experimentar em uma base vazia, execute `export VOZ_DATA="$(mktemp -d)"` antes das consultas.
+
+## Consultas e edições
+
+Cada invocação abaixo requer consentimento local explícito. Encerre o aplicativo pelo menu antes de editar vocabulário ou substituições. A trava de escrita recusa edições concorrentes antes de carregar a base. A interface mantém dados em memória e uma gravação simultânea pode sobrescrever a alteração. As edições atualizam o arquivo dados.json completo. Use um termo por linha. O separador reservado das substituições é =>.
+
+```bash
+"$voz" history --limit 10 --mode Nota --since 2026-01-01 --before 2027-01-01 --allow-private
+"$voz" search "cidade" --allow-private
+"$voz" read --raw --allow-private
+"$voz" meetings --allow-private
+"$voz" meetings search "cidade" --allow-private
+"$voz" meetings read --transcript --allow-private
+"$voz" stats --allow-private
+"$voz" modes --allow-private
+"$voz" vocab add Lisboa --allow-private
+"$voz" vocab --allow-private
+"$voz" vocab remove Lisboa --allow-private
+"$voz" snippets set sig "Com os melhores cumprimentos" --allow-private
+"$voz" snippets --allow-private
+"$voz" snippets remove sig --allow-private
+"$voz" export -f jsonl --allow-private
+"$voz" export -f markdown --allow-private
+```
+
+As consultas retornam JSON. A busca usa trecho literal sem distinção de maiúsculas. Listas mostram os 20 itens recentes por padrão, com limite de 1 a 100. A data inicial é inclusiva e a final é exclusiva. Use read ou meetings read com o identificador decimal entre aspas para selecionar um registro. A leitura sem identificador retorna o mais recente. A exportação inclui os textos finais em ordem cronológica, com filtros opcionais de modo e datas. Para trazer a janela da instância aberta à frente, execute `"$voz" show --allow-window` com a mesma pasta VOZ_DATA. O comando cria somente um marcador de exibição. Os comandos de gravação, seleção de modo e ajustes ficam na janela do aplicativo.
+
+## MCP por entrada e saída padrão
+
+Informe ao cliente o caminho absoluto do executável acima como comando e uma lista de argumentos iniciada por mcp. Execute apenas com clientes em que confia. O cliente pode encaminhar as respostas a terceiros. Para testar o protocolo localmente, use um diretório sintético.
+
+```bash
+VOZ_DATA="$(mktemp -d)" "$voz" mcp --allow-stats <<'RPC'
+{"jsonrpc":"2.0","method":"initialize","id":1,"params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"teste","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","method":"tools/list","id":2}
+{"jsonrpc":"2.0","method":"tools/call","id":3,"params":{"name":"stats","arguments":{}}}
+RPC
+```
+
+O processo encerra ao fechar a entrada. Cada linha contém uma mensagem JSON-RPC 2.0 com até 1 MiB. Por padrão a lista de ferramentas está vazia. Combine somente as permissões necessárias para a sessão.
+
+| Argumento | Ferramentas de leitura |
+| --- | --- |
+| --allow-stats | stats, modes |
+| --allow-vocab | vocab, snippets |
+| --allow-history | history, search, read, meetings, search_meetings, read_meeting |
+
+A última permissão inclui texto original, notas, resumo e transcrição por meio das consultas individuais. Use tools/list para obter o esquema de argumentos. Os identificadores são strings. A busca exige query. A resposta textual contém JSON. Para revogar, encerre o processo e retire o argumento no cliente. A integração usa somente stdio, sem servidor HTTP, instalação automática, captura de áudio ou acesso à área de transferência.
+
+## Exibir a janela
+
+Com a interface já aberta, execute `"$voz" show --allow-window` usando a mesma pasta VOZ_DATA. O processo solicita a exibição por um marcador local e a janela consome o pedido no próximo ciclo da interface. O comando só confirma o envio. A gravação e as autorizações do macOS continuam sob controle do usuário. Enquanto o aplicativo detiver a trava .writer.lock, consultas leem a última versão salva. Encerre pelo menu para liberar a escrita. O sistema libera a trava ao encerrar o processo, mesmo que o arquivo permaneça no disco.
