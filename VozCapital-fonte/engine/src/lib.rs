@@ -686,3 +686,28 @@ pub use playback::Playback;
 
 mod diarize;
 pub use diarize::diarize;
+
+/// Freeze a bounded, local PCM WAV for a single MCP session. Decode the same
+/// handle we checked, never re-open the path after initialization.
+pub fn freeze_wav(path: &Path) -> Result<Vec<f32>, String> {
+    use std::io::Read;
+    const LIMIT: u64 = 16 * 1024 * 1024;
+    const INVALID: &str = "Informe WAV PCM local válido de até 60 segundos e 16 MiB.";
+    let info = std::fs::symlink_metadata(path).map_err(|_| INVALID)?;
+    if !info.is_file() || info.len()>LIMIT {return Err(INVALID.into())}
+    let file=std::fs::File::open(path).map_err(|_|INVALID)?;
+    if !file.metadata().map_err(|_|INVALID)?.is_file(){return Err(INVALID.into())}
+    let mut bytes=Vec::new();
+    file.take(LIMIT+1).read_to_end(&mut bytes).map_err(|_|INVALID)?;
+    if bytes.len() as u64>LIMIT{return Err(INVALID.into())}
+    let mut reader=hound::WavReader::new(std::io::Cursor::new(bytes)).map_err(|_|INVALID)?;
+    let spec=reader.spec();
+    if spec.sample_format!=hound::SampleFormat::Int || !(1..=2).contains(&spec.channels)
+      || !(8000..=96000).contains(&spec.sample_rate) || !matches!(spec.bits_per_sample,8|16|24|32)
+      || reader.duration()>60*spec.sample_rate || reader.duration()<spec.sample_rate/10 {
+        return Err(INVALID.into());
+    }
+    let scale=2f32.powi(spec.bits_per_sample as i32-1);
+    let data=reader.samples::<i32>().map(|x|x.map(|n|n as f32/scale)).collect::<Result<Vec<_>,_>>().map_err(|_|INVALID)?;
+    normalize(&data,spec.channels as usize,spec.sample_rate)
+}

@@ -6,6 +6,14 @@ No modo **Original**, o Whisper converte fala em texto. A reescrita opcional usa
 
 ![Reunião com falas sintéticas de duas fontes](Referencias/Interface.png)
 
+## Ditado ao vivo no Mac · 0.3.1
+
+Clique no campo de texto e use **⌥ Espaço** para iniciar e terminar. Se clicar em **Iniciar ditado** no app, há quatro segundos para voltar ao campo. A inserção ao vivo requer as permissões de Microfone e Acessibilidade e um campo compatível. [Como configurar e testar](VozCapital-fonte/LIVE.md).
+
+O QA verificou a revisão do texto em um controle nativo multilinha com áudio sintético. A compatibilidade com editores externos, inclusive Codex e ChatGPT, ainda precisa de confirmação. No Windows e Linux o texto é inserido ao finalizar.
+
+O [servidor MCP](VozCapital-fonte/CLI.md#transcrever-uma-amostra-autorizada) oferece o Whisper local ao cliente apenas com `--allow-transcribe ARQUIVO`. O operador escolhe um WAV de até 60 segundos e 16 MiB ao iniciar o processo. O cliente recebe a transcrição e não pode trocar o arquivo.
+
 ## Comece com uma amostra
 
 O repositório contém código, testes, ícone e exemplos sintéticos. Os modelos e os executáveis são obtidos separadamente. Para uma primeira transcrição, use Rust estável com Cargo e siga as instruções a partir da raiz do repositório. No Mac, instale também as ferramentas de linha de comando do Xcode.

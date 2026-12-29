@@ -87,13 +87,20 @@ pub fn infer(
                 .lines()
                 .find(|line| line.starts_with(&format!("{name}:")))
                 .unwrap_or_default();
-            let mut rendered = Vec::new();let mut partial=false;
+            let mut rendered = Vec::new();
+            let mut partial = false;
             for (a, b, n) in voz_engine::diarize(input) {
                 if cancel.load(Ordering::Acquire) {
                     return Err("Cancelado".into());
                 }
                 if let Some(part) = input.get(a..b) {
-                    if let Ok(t) = recognize(part).and_then(|v|if v.trim().is_empty(){Err("Vazio".into())}else{Ok(v)}) {
+                    if let Ok(t) = recognize(part).and_then(|v| {
+                        if v.trim().is_empty() {
+                            Err("Vazio".into())
+                        } else {
+                            Ok(v)
+                        }
+                    }) {
                         rendered.push(format!(
                             "{name} • Pessoa {n} [{:02}:{:02}–{:02}:{:02}]: {}",
                             a / 960000,
@@ -102,11 +109,16 @@ pub fn infer(
                             b / 16000 % 60,
                             t.trim()
                         ));
+                    } else {
+                        partial = true;
                     }
-                    else{partial=true;}
-                }else{partial=true;}
+                } else {
+                    partial = true;
+                }
             }
-            if partial&&!rendered.is_empty()&&!original.is_empty(){rendered.push(original.to_string());}
+            if partial && !rendered.is_empty() && !original.is_empty() {
+                rendered.push(original.to_string());
+            }
             if rendered.is_empty() {
                 if !original.is_empty() {
                     labels.push(original.to_owned())
@@ -131,7 +143,11 @@ pub fn infer(
             "{}\nTom: {}. Responda somente com o resultado em português.",
             task, context.tone
         );
-        let basis=if meeting{vozcapital::references(&out.original,&out.labeled)}else{out.original.clone()};
+        let basis = if meeting {
+            vozcapital::references(&out.original, &out.labeled)
+        } else {
+            out.original.clone()
+        };
         match voz_engine::rewrite(&llm(), &basis, &instruction, cancel) {
             Ok(t) if meeting => out.formatted = crate::ancoras::resumo(&basis, &t),
             Ok(t) if vozcapital::rewritten(&out.original, &t) => out.formatted = t,
@@ -139,8 +155,9 @@ pub fn infer(
             _ => out.warning = "IA local indisponível. Transcrição original preservada.".into(),
         }
     }
-    if meeting&&out.formatted.is_empty()&&!cancel.load(Ordering::Acquire){
-        out.formatted=crate::ancoras::resumo(&vozcapital::references(&out.original,&out.labeled),"");
+    if meeting && out.formatted.is_empty() && !cancel.load(Ordering::Acquire) {
+        out.formatted =
+            crate::ancoras::resumo(&vozcapital::references(&out.original, &out.labeled), "");
     }
     Ok(out)
 }
@@ -157,7 +174,22 @@ impl App {
     pub fn preview_tick(&mut self) {
         if let Some((_, rx)) = &self.studio.worker {
             match rx.try_recv() {
-                Ok(Ok(t)) => self.studio.preview = t,
+                Ok(Ok(t)) => {
+                    #[cfg(target_os = "macos")]
+                    if self.phase == Phase::Listening
+                        && !self.studio.paused
+                        && self.db.paste
+                        && !t.trim().is_empty()
+                        && self.live_error.is_empty()
+                    {
+                        if let Some(dest) = &mut self.destination {
+                            if let Err(e) = dest.patch(&t) {
+                                self.live_error = e;
+                            }
+                        }
+                    }
+                    self.studio.preview = t;
+                }
                 Err(mpsc::TryRecvError::Empty) => return,
                 _ => (),
             }
@@ -165,12 +197,17 @@ impl App {
         }
         if self.phase != Phase::Listening
             || self.studio.paused
-            || !self.db.context.live
+            || !(self.db.context.live
+                || (cfg!(target_os = "macos")
+                    && self.db.paste
+                    && self.target > 0
+                    && self.target != std::process::id() as i32))
             || self.studio.next.is_some_and(|t| t > Instant::now())
         {
             return;
         }
-        self.studio.next = Some(Instant::now() + Duration::from_secs(5));
+        self.studio.next =
+            Some(Instant::now() + Duration::from_millis(if self.target > 0 { 1100 } else { 5000 }));
         let audio = if let Some((a, _)) = &self.studio.synthetic {
             a.clone()
         } else if let Some(r) = &self.rec {
@@ -185,9 +222,18 @@ impl App {
         let token = Arc::new(AtomicBool::new(false));
         let lang = self.db.context.language(&self.db.lang);
         let words = self.db.words.clone();
+        let all = cfg!(target_os = "macos")
+            && self.target > 0
+            && self.target != std::process::id() as i32
+            && self.db.paste
+            && self.live_error.is_empty();
         self.studio.worker = Some((token.clone(), rx));
         std::thread::spawn(move || {
-            let slice = &audio[audio.len().saturating_sub(16_000 * 20)..];
+            let slice = if all {
+                &audio[..]
+            } else {
+                &audio[audio.len().saturating_sub(16_000 * 20)..]
+            };
             let _ = tx.send(voz_engine::transcribe_cancelable(
                 &model(),
                 slice,
@@ -218,7 +264,10 @@ impl App {
             "Geração cancelada.".into()
         } else if let Some(e) = self.db.entries.iter_mut().find(|e| e.id == run.id) {
             match answer.and_then(|t| {
-                e.accept_summary(&run.before, &crate::ancoras::resumo(&vozcapital::references(&e.raw,&run.before.0), &t))
+                e.accept_summary(
+                    &run.before,
+                    &crate::ancoras::resumo(&vozcapital::references(&e.raw, &run.before.0), &t),
+                )
             }) {
                 Ok(()) => {
                     self.dirty = true;
@@ -314,8 +363,11 @@ impl App {
                 if !e.appointment.is_empty() {
                     ui.strong(&e.appointment);
                 }
-                if !e.summary.is_empty(){
-                    let (summary,_)=e.summary.split_once("Referências literais por fonte").unwrap_or((&e.summary,""));
+                if !e.summary.is_empty() {
+                    let (summary, _) = e
+                        .summary
+                        .split_once("Referências literais por fonte")
+                        .unwrap_or((&e.summary, ""));
                     ui.label(summary.trim());
                     ui.separator();
                 }
@@ -376,7 +428,7 @@ impl App {
         self.dirty |= ui
             .checkbox(
                 &mut self.db.context.live,
-                "Prévia local a cada cinco segundos",
+                "Mostrar prévia interna mesmo sem inserção",
             )
             .changed();
         ui.horizontal_wrapped(|ui| {
@@ -567,43 +619,86 @@ impl App {
                         e.turns = e.labeled.clone();
                         self.dirty = true;
                     }
-                    if !e.labeled.is_empty(){
-                       ui.collapsing("Turnos estimados • agrupar ou corrigir",|ui|{
-                          let mut rows:Vec<String>=e.turns.lines().map(str::to_owned).collect();
-                          let mut merge=None;
-                          for (i,line) in rows.iter_mut().enumerate(){
-                             ui.push_id(i,|ui|{
-                                ui.horizontal_wrapped(|ui|{
-                                    if let Some((prefix,t))=line.split_once(':').filter(|(p,_)|p.contains('[')).and_then(|_|line.split_once("]:")){
-                                        let prefix=prefix.to_owned();let mut tx=t.trim().to_owned();
-                                        if let Some((person,clock))=prefix.rsplit_once(" ["){
-                                          let (src,name)=person.split_once(" • ").unwrap_or(("",person));
-                                          let mut tag=name.to_owned();
-                                          ui.label(format!("{src}   [{clock}]"));
-                                          let mut changed=ui.add(egui::TextEdit::singleline(&mut tag).desired_width(110.)).changed();
-                                          for g in ["1","2","3"]{if ui.small_button(g).clicked(){tag=format!("Pessoa {g}");changed=true;}}
-                                          let edit=ui.text_edit_singleline(&mut tx).changed();
-                                          if edit||changed{
-                                             let safe=tag.trim().replace([':', '[',']'],"");
-                                             let label=if safe.is_empty(){person.into()}else if src.is_empty(){safe}else{format!("{src} • {safe}")};
-                                             *line=format!("{label} [{clock}]: {tx}");
-                                          }
+                    if !e.labeled.is_empty() {
+                        ui.collapsing("Turnos estimados • agrupar ou corrigir", |ui| {
+                            let mut rows: Vec<String> =
+                                e.turns.lines().map(str::to_owned).collect();
+                            let mut merge = None;
+                            for (i, line) in rows.iter_mut().enumerate() {
+                                ui.push_id(i, |ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        if let Some((prefix, t)) = line
+                                            .split_once(':')
+                                            .filter(|(p, _)| p.contains('['))
+                                            .and_then(|_| line.split_once("]:"))
+                                        {
+                                            let prefix = prefix.to_owned();
+                                            let mut tx = t.trim().to_owned();
+                                            if let Some((person, clock)) = prefix.rsplit_once(" [")
+                                            {
+                                                let (src, name) = person
+                                                    .split_once(" • ")
+                                                    .unwrap_or(("", person));
+                                                let mut tag = name.to_owned();
+                                                ui.label(format!("{src}   [{clock}]"));
+                                                let mut changed = ui
+                                                    .add(
+                                                        egui::TextEdit::singleline(&mut tag)
+                                                            .desired_width(110.),
+                                                    )
+                                                    .changed();
+                                                for g in ["1", "2", "3"] {
+                                                    if ui.small_button(g).clicked() {
+                                                        tag = format!("Pessoa {g}");
+                                                        changed = true;
+                                                    }
+                                                }
+                                                let edit =
+                                                    ui.text_edit_singleline(&mut tx).changed();
+                                                if edit || changed {
+                                                    let safe =
+                                                        tag.trim().replace([':', '[', ']'], "");
+                                                    let label = if safe.is_empty() {
+                                                        person.into()
+                                                    } else if src.is_empty() {
+                                                        safe
+                                                    } else {
+                                                        format!("{src} • {safe}")
+                                                    };
+                                                    *line = format!("{label} [{clock}]: {tx}");
+                                                }
+                                            }
+                                        } else {
+                                            ui.text_edit_singleline(line);
                                         }
-                                    }else{ui.text_edit_singleline(line);}
-                                    if i>0&&ui.button("Unir ao anterior").clicked(){merge=Some(i);}
+                                        if i > 0 && ui.button("Unir ao anterior").clicked() {
+                                            merge = Some(i);
+                                        }
+                                    });
                                 });
-                             });
-                          }
-                          if let Some(i)=merge{
-                            match vozcapital::join_turns(&rows[i-1],&rows[i]){
-                               Ok(row)=>{rows[i-1]=row;rows.remove(i);},Err(err)=>self.notice=err
                             }
-                          }
-                          let new=rows.join("\n");if new!=e.turns{e.turns=new;self.dirty=true;}
-                       });
+                            if let Some(i) = merge {
+                                match vozcapital::join_turns(&rows[i - 1], &rows[i]) {
+                                    Ok(row) => {
+                                        rows[i - 1] = row;
+                                        rows.remove(i);
+                                    }
+                                    Err(err) => self.notice = err,
+                                }
+                            }
+                            let new = rows.join("\n");
+                            if new != e.turns {
+                                e.turns = new;
+                                self.dirty = true;
+                            }
+                        });
                     }
                     ui.label("Transcrição por fonte • edite os nomes e o texto");
-                    if e.labeled.is_empty(){self.dirty|=ui.text_edit_multiline(&mut e.turns).changed();}else{ui.label(&e.turns);}
+                    if e.labeled.is_empty() {
+                        self.dirty |= ui.text_edit_multiline(&mut e.turns).changed();
+                    } else {
+                        ui.label(&e.turns);
+                    }
                     if e.text != e.turns {
                         e.text = e.turns.clone();
                         self.dirty = true;
@@ -634,7 +729,7 @@ impl App {
                     if ui.button("Exportar reunião").clicked() {
                         export = Some(format!(
                             "{}\n\n{}\n\n{}\n\n{}",
-                            format!("{}  {}  {}",e.title,e.time,e.appointment),
+                            format!("{}  {}  {}", e.title, e.time, e.appointment),
                             e.summary,
                             e.notes,
                             e.turns
@@ -644,11 +739,17 @@ impl App {
             });
         }
         if let Some((id, before)) = request {
-            let source=self.db.entries.iter().find(|e|e.id==id).map(|e|vozcapital::references(&e.raw,&before.0)).unwrap_or_else(||before.0.clone());
+            let source = self
+                .db
+                .entries
+                .iter()
+                .find(|e| e.id == id)
+                .map(|e| vozcapital::references(&e.raw, &before.0))
+                .unwrap_or_else(|| before.0.clone());
             let text = if before.1.trim().is_empty() {
                 source.clone()
             } else {
-                format!("{}\nNotas: {}",source,before.1)
+                format!("{}\nNotas: {}", source, before.1)
             };
             let task = match self.db.context.meeting_template.trim() {
                 "" => "Resuma as decisões e temas em português.",

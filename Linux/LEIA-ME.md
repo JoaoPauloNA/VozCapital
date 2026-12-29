@@ -27,6 +27,8 @@ O comando doctor deve indicar whisper e qwen como true. Para um teste com histó
 
 A compilação foi feita num Mac Apple Silicon. A validação de hardware, atalhos, foco, área de transferência e áudio do sistema requer uma sessão Linux de destino.
 
-## Reuniões e desenho na versão 0.3.0
+## Reuniões e desenho na versão 0.3.1
 
 Em Reuniões, importe uma agenda ICS local, selecione Vincular e escolha o arquivo de reunião. Lembretes são optativos e dependem do app aberto. Agrupar vozes é uma estimativa local por fonte. Revise os turnos junto ao texto original. Nos Modos use Ctrl Shift 1–6 com a janela ativa. No Desenho, importe uma imagem sintética, escolha Recortar região e revise a prévia antes de anexar. Para transferir ao editor, exporte o PNG. Consulte README.md dos fontes para as limitações de plataforma.
+
+O ditado é inserido ao finalizar nesta plataforma. A atualização do campo durante a fala está em teste no macOS. A opção `mcp --allow-transcribe ARQUIVO` permite ao cliente transcrever apenas a amostra WAV local escolhida pelo operador. Consulte o guia da CLI.

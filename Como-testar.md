@@ -19,9 +19,21 @@ Mantenha as pastas `model` e `llm` ao lado do executável quando usar os ZIPs. N
 3. Confira o resultado esperado, “Hoje eu vou caminhar pela cidade e tomar um café com meus amigos.”
 4. Abra os detalhes, copie o texto, feche o aplicativo e abra de novo. Com o histórico ligado, a entrada deve permanecer.
 
-## Teste em editor
+## Ditado no campo de mensagem do Codex ou ChatGPT no Mac
 
-Abra um documento vazio. Confira o microfone selecionado e o atalho. Comece pelo botão de gravação para verificar o sinal. Em seguida, deixe o cursor no editor e use o atalho para ditar uma frase curta. Confira se ela aparece uma única vez no campo correto. Não mude de campo durante o processamento. Verifique também a cópia manual. No Mac, a inserção automática depende de Acessibilidade.
+1. Encerre a versão antiga em **Encerrar** ou ⌘ Q. Fechar a janela mantém o processo na barra de menus. Abra o VozCapital 0.3.1.
+2. Em **Ajustes → Ditado e áudio**, confira o atalho e **Inserir ao vivo no campo de origem**. No macOS, confira Microfone e Acessibilidade para esta cópia do aplicativo em **Ajustes do Sistema → Privacidade e Segurança**.
+3. Selecione **Original** e português. Clique numa caixa de mensagem vazia. Pressione **⌥ Espaço** e fale por alguns segundos. Se preferir **Iniciar ditado**, volte ao campo durante os quatro segundos da contagem.
+4. Mantenha o cursor no mesmo campo. Confira se o texto provisório aparece antes de parar. Pressione **⌥ Espaço** outra vez e aguarde a revisão final. O ditado deve aparecer uma só vez. O aplicativo não envia a mensagem.
+5. Se o editor não aceitar a escrita ou se o cursor mudar, a inserção pode ser interrompida. Revise o trecho que já apareceu antes de usar **Copiar** e **⌘ V**. Teste em um documento vazio do Editor de Texto para comparar com o campo da conversa.
+
+O teste automatizado usou um campo multilinha nativo e uma gravação sintética. O suporte do editor de destino depende dos recursos que ele expõe à Acessibilidade. O primeiro resultado inclui o tempo de processamento do Whisper. Uma fala muito curta pode terminar antes de aparecer uma prévia.
+
+No Windows e Linux, a entrega ao editor ocorre ao finalizar. Use o atalho configurado com o cursor no campo de destino ou copie o resultado manualmente.
+
+## Whisper por MCP
+
+Para ditar pelo microfone, basta o aplicativo. Para transcrever por MCP, o operador autoriza um arquivo WAV local ao iniciar o servidor. O cliente recebe o texto e não pode escolher outro caminho. Veja [os limites e o exemplo de chamada](VozCapital-fonte/CLI.md#transcrever-uma-amostra-autorizada).
 
 ## Privacidade e revisão
 

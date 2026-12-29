@@ -1,13 +1,13 @@
-# VozCapital 0.3.0 para macOS
+# VozCapital 0.3.1 para macOS
 
 O VozCapital converte fala em texto no Mac com Whisper Base multilíngue. Para experimentar sem usar o microfone, abra **VozCapital.app** com dois cliques, escolha **Importar mídia** e selecione um arquivo com fala. Para MP3, M4A, AIFF, MOV e MP4, o macOS converte o áudio temporariamente em WAV pelo afconvert. A compatibilidade depende do codec. Você também pode arrastar o WAV para a janela. O primeiro resultado aparece em **Início**. O reconhecimento funciona offline com o modelo incluído.
 
 ## Ditar em um editor
 
 1. Abra **Ajustes** no VozCapital. Escolha o idioma e confira o atalho. O padrão é **⌥ Espaço**. Se outro aplicativo já usar essa combinação, escolha outra. Para mudar o microfone, selecione a entrada padrão em **Ajustes do Sistema → Som → Entrada**.
-2. Para ditar, permita o uso do **Microfone** quando o macOS pedir. Para colar automaticamente, habilite também **VozCapital** em **Ajustes do Sistema → Privacidade e Segurança → Acessibilidade**. Você pode revisar ou revogar cada autorização nessa tela de privacidade. Após mover ou recompilar o aplicativo, confira se a autorização ainda aponta para a versão em uso.
+2. Para ditar, permita o uso do **Microfone** quando o macOS pedir. Para inserir ao vivo no campo, habilite também **VozCapital** em **Ajustes do Sistema → Privacidade e Segurança → Acessibilidade**. Você pode revisar ou revogar cada autorização nessa tela de privacidade. Após mover ou recompilar o aplicativo, confira se a autorização ainda aponta para a versão em uso.
 3. Coloque o cursor no editor de destino. Pressione **⌥ Espaço** uma vez, fale e pressione novamente para concluir. A janela flutuante mostra o nível do áudio e a duração. Use **Cancelar** para descartar a captura. A partir de 30 segundos o app pede confirmação. Esc funciona com foco na janela de captura.
-4. Deixe o cursor no mesmo campo até o fim da transcrição. A inserção usa a área de transferência e envia ⌘ V ao processo de origem se ele ainda estiver em primeiro plano. A verificação distingue aplicativos pelo processo, mas não diferencia campos do mesmo aplicativo. Se o foco mudar, faltar autorização ou o editor recusar o comando, confira o destino e use **Copiar** e ⌘ V.
+4. Mantenha o cursor no campo até o fim da transcrição. No macOS, o VozCapital usa a Acessibilidade para verificar a janela, o campo e a seleção antes de substituir a prévia. Mudar para outro campo do mesmo aplicativo interrompe a inserção. Se faltar autorização ou o editor recusar a escrita, confira o trecho já inserido e use **Copiar** e ⌘ V manualmente. Veja o [guia de ditado](LIVE.md).
 
 Para gravar dentro do próprio VozCapital, clique em **Iniciar ditado** e depois em **Parar**. Use o menu **VC** na barra de menus para reabrir a janela, mudar o modo, iniciar ou cancelar um ditado, importar áudio e encerrar. Fechar a janela mantém o aplicativo na barra de menus.
 
@@ -33,7 +33,7 @@ O Qwen2.5-0.5B-Instruct local recebe o texto e a instrução de reescrita. Descr
 
 O app grava ajustes, vocabulário, textos e, por padrão, áudio em `~/Library/Application Support/VozCapital/dados.json`. O arquivo local contém texto legível e amostras de áudio sem criptografia própria. Para usar uma pasta de testes, defina `VOZ_DATA` com o caminho absoluto **da pasta** antes de iniciar o executável. O aplicativo mantém uma trava de escrita enquanto está aberto. Para editar vocabulário pelo terminal, encerre pelo menu da barra de menus.
 
-Em **Ajustes**, desmarque a retenção de áudio ou o salvamento dos próximos ditados. A mudança vale para novos registros. O limite de ditados é manual. Ao excedê-lo, confirme em Ajustes a exclusão dos registros mais antigos. Zero desliga o limite. Use **Histórico** para excluir um item ou **Ajustes** para apagar todo o histórico local. Quando o histórico está desligado, o texto é copiado para permitir sua recuperação. A inserção automática também substitui o conteúdo da área de transferência. A área de transferência do macOS, gerenciadores de cópias, backups e exportações podem manter cópias após a exclusão. O reconhecimento ocorre localmente. A CLI imprime o texto no terminal.
+Em **Ajustes**, desmarque a retenção de áudio ou o salvamento dos próximos ditados. A mudança vale para novos registros. O limite de ditados é manual. Ao excedê-lo, confirme em Ajustes a exclusão dos registros mais antigos. Zero desliga o limite. Use **Histórico** para excluir um item ou **Ajustes** para apagar todo o histórico local. Com o histórico desligado, se o ditado ao vivo protegido do macOS não conseguir entregar o texto ao campo, o VozCapital mantém o resultado na prévia sem alterar a área de transferência. Use **Copiar** para guardar o texto antes de iniciar outro ditado. Outros fluxos de inserção por colagem podem substituir a área de transferência. A área de transferência do macOS, gerenciadores de cópias, backups e exportações podem manter cópias após a exclusão. O reconhecimento ocorre localmente. A CLI imprime o texto no terminal.
 
 ## Executar pelo terminal
 
@@ -122,3 +122,11 @@ Use + e − para examinar detalhes e Ajustar para retornar. Faça as marcações
 ## Atalhos de modos
 
 No Mac use ⌘ ⇧ 1 a 6 para escolher um dos seis modos pela ordem configurada em **Modos**. O app registra combinações globais ao iniciar e sinaliza conflitos. Com a janela em foco também é possível usar Ctrl Shift 1 a 6 no Windows e Linux. Mover um modo na lista muda a posição associada ao número. Confira o modo antes do próximo ditado.
+
+## Transcrever uma amostra no MCP 0.3.1
+
+Na pasta dos fontes, execute `../VozCapital.app/Contents/MacOS/VozCapital mcp --allow-transcribe ../Exemplo.wav`. O servidor decodifica uma única amostra WAV PCM antes de aceitar pedidos. O cliente pode pedir a transcrição desse áudio em português ou com detecção automática. Para trocar de gravação, encerre o processo e inicie outro com a nova amostra. O histórico, o vocabulário e as estatísticas têm autorizações próprias. Consulte o [exemplo JSON-RPC](CLI.md#transcrever-uma-amostra-autorizada).
+
+## Ditado no campo de origem no macOS
+
+Posicione o cursor na mensagem e pressione ⌥ Espaço, ou inicie pelo botão e volte ao campo em até quatro segundos. Pressione o atalho novamente para concluir. A inserção ao vivo depende de Acessibilidade e suporte do editor. Se o campo recusar a escrita, copie o resultado manualmente. Consulte o [guia de ditado](LIVE.md) para cancelamento, permissões, limitações e teste isolado.

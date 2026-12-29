@@ -602,3 +602,435 @@ pub fn window_visible(yes: bool) {
         }
     }
 }
+
+// AXSelectedText only replaces the bounded selection. Never set AXValue or
+// obtain the document value. Every retained AX object is main-thread owned.
+mod dictation {
+    use super::*;
+    use crate::live::{Dictation, Field};
+    #[repr(C)]
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    struct Range {
+        start: isize,
+        len: isize,
+    }
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn AXUIElementCreateApplication(pid: i32) -> Handle;
+        fn AXUIElementCopyAttributeValue(el: Handle, k: id, out: *mut Handle) -> i32;
+        fn AXUIElementCopyParameterizedAttributeValue(
+            el: Handle,
+            k: id,
+            arg: Handle,
+            out: *mut Handle,
+        ) -> i32;
+        fn AXUIElementIsAttributeSettable(el: Handle, k: id, res: *mut u8) -> i32;
+        fn AXUIElementSetAttributeValue(el: Handle, k: id, arg: Handle) -> i32;
+        fn AXUIElementSetMessagingTimeout(el: Handle, seconds: f32) -> i32;
+        fn AXValueCreate(kind: u32, p: *const c_void) -> Handle;
+        fn AXValueGetValue(obj: Handle, kind: u32, p: *mut c_void) -> u8;
+        fn AXValueGetTypeID() -> usize;
+        fn AXUIElementGetTypeID() -> usize;
+        fn CFGetTypeID(obj: Handle) -> usize;
+        fn CFStringGetTypeID() -> usize;
+        fn CFNumberGetTypeID() -> usize;
+        fn CFNumberGetValue(n: Handle, ty: i32, out: *mut c_void) -> u8;
+        fn CFEqual(a: Handle, b: Handle) -> u8;
+    }
+    struct Owned(Handle);
+    impl Drop for Owned {
+        fn drop(&mut self) {
+            unsafe { CFRelease(self.0) }
+        }
+    }
+    const INCOMPAT: &str = "Campo incompatível com edição ao vivo. Use o histórico para copiar.";
+    fn own(p: Handle) -> Result<Owned, String> {
+        if p.is_null() {
+            Err(INCOMPAT.into())
+        } else {
+            Ok(Owned(p))
+        }
+    }
+    unsafe fn name(t: &str) -> id {
+        NSString::alloc(nil).init_str(t)
+    }
+    impl Owned {
+        fn get(&self, k: &str) -> Result<Self, String> {
+            unsafe {
+                let key = name(k);
+                let mut v = null_mut();
+                let err = AXUIElementCopyAttributeValue(self.0, key, &mut v);
+                let _: () = msg_send![key, release];
+                if err != 0 {
+                    return Err(INCOMPAT.into());
+                }
+                own(v)
+            }
+        }
+        fn as_text(&self) -> Result<String, String> {
+            unsafe {
+                if CFGetTypeID(self.0) != CFStringGetTypeID() {
+                    return Err(INCOMPAT.into());
+                }
+                Ok(rust_string(self.0 as id))
+            }
+        }
+        fn count(&self) -> Result<usize, String> {
+            unsafe {
+                let value = self.get("AXNumberOfCharacters")?;
+                let mut n: i64 = 0;
+                if CFGetTypeID(value.0) != CFNumberGetTypeID()
+                    || CFNumberGetValue(value.0, 4, (&mut n as *mut i64).cast()) == 0
+                    || n < 0
+                {
+                    return Err(INCOMPAT.into());
+                }
+                Ok(n as usize)
+            }
+        }
+        fn selection(&self) -> Result<Range, String> {
+            unsafe {
+                let v = self.get("AXSelectedTextRange")?;
+                let mut range = Range { start: 0, len: 0 };
+                if CFGetTypeID(v.0) != AXValueGetTypeID()
+                    || AXValueGetValue(v.0, 4, (&mut range as *mut Range).cast()) == 0
+                    || range.start < 0
+                    || range.len < 0
+                {
+                    return Err(INCOMPAT.into());
+                }
+                Ok(range)
+            }
+        }
+        fn read(&self, range: Range) -> Result<String, String> {
+            unsafe {
+                if range.len == 0 {
+                    return Ok(String::new());
+                }
+                let arg = own(AXValueCreate(4, (&range as *const Range).cast()))?;
+                let key = name("AXStringForRange");
+                let mut result = null_mut();
+                let err =
+                    AXUIElementCopyParameterizedAttributeValue(self.0, key, arg.0, &mut result);
+                let _: () = msg_send![key, release];
+                if err != 0 {
+                    return Err(INCOMPAT.into());
+                }
+                let text = own(result)?.as_text()?;
+                if text.encode_utf16().count() != range.len as usize {
+                    return Err(INCOMPAT.into());
+                }
+                Ok(text)
+            }
+        }
+        fn writable(&self, k: &str) -> bool {
+            unsafe {
+                let key = name(k);
+                let mut yes = 0;
+                let ok = AXUIElementIsAttributeSettable(self.0, key, &mut yes);
+                let _: () = msg_send![key, release];
+                ok == 0 && yes != 0
+            }
+        }
+        fn put(&self, k: &str, v: Handle) -> Result<(), String> {
+            unsafe {
+                let key = name(k);
+                let status = AXUIElementSetAttributeValue(self.0, key, v);
+                let _: () = msg_send![key, release];
+                if status != 0 {
+                    return Err(INCOMPAT.into());
+                }
+                Ok(())
+            }
+        }
+        fn editable(&self) -> bool {
+            let Ok(role) = self.get("AXRole").and_then(|v| v.as_text()) else {
+                return false;
+            };
+            if !matches!(
+                role.as_str(),
+                "AXTextField" | "AXTextArea" | "AXComboBox" | "AXWebArea"
+            ) {
+                return false;
+            }
+            let sub = self
+                .get("AXSubrole")
+                .and_then(|v| v.as_text())
+                .unwrap_or_default();
+            !sub.to_ascii_lowercase().contains("secure")
+                && !sub.to_ascii_lowercase().contains("password")
+                && self.writable("AXSelectedTextRange")
+                && self.writable("AXSelectedText")
+        }
+    }
+    struct Destination {
+        pid: i32,
+        app: Owned,
+        field: Owned,
+        window: Owned,
+        other: usize,
+        left: String,
+        right: String,
+    }
+    impl Destination {
+        fn focused(&self) -> bool {
+            unsafe {
+                trusted()
+                    && front() == self.pid
+                    && self
+                        .app
+                        .get("AXFocusedUIElement")
+                        .is_ok_and(|e| CFEqual(e.0, self.field.0) != 0)
+                    && self
+                        .app
+                        .get("AXFocusedWindow")
+                        .is_ok_and(|w| CFEqual(w.0, self.window.0) != 0)
+            }
+        }
+        fn matches(&self, at: usize, old: &str) -> bool {
+            let n = old.encode_utf16().count();
+            let l = self.left.encode_utf16().count();
+            let r = self.right.encode_utf16().count();
+            self.field.count() == Ok(self.other + n)
+                && self
+                    .field
+                    .read(Range {
+                        start: (at - l) as isize,
+                        len: (l + n + r) as isize,
+                    })
+                    .is_ok_and(|v| v == format!("{}{}{}", self.left, old, self.right))
+        }
+    }
+    impl Field for Destination {
+        fn check(&self, at: usize, old: &str, initial: bool) -> bool {
+            let len = old.encode_utf16().count() as isize;
+            let want = if initial {
+                Range {
+                    start: at as isize,
+                    len,
+                }
+            } else {
+                Range {
+                    start: at as isize + len,
+                    len: 0,
+                }
+            };
+            self.focused() && self.field.selection() == Ok(want) && self.matches(at, old)
+        }
+        fn replace(&mut self, at: usize, old: &str, text: &str) -> Result<(), String> {
+            unsafe {
+                let range = Range {
+                    start: at as isize,
+                    len: old.encode_utf16().count() as isize,
+                };
+                let before = self.field.selection()?;
+                if !self.focused() || !self.matches(at, old) {
+                    return Err(INCOMPAT.into());
+                }
+                let select = |r: Range| -> Result<(), String> {
+                    let arg = own(AXValueCreate(4, (&r as *const Range).cast()))?;
+                    self.field.put("AXSelectedTextRange", arg.0)
+                };
+                if before != range {
+                    select(range)?
+                }
+                if self.field.selection() != Ok(range) || !self.focused() || !self.matches(at, old)
+                {
+                    return Err(INCOMPAT.into());
+                }
+                let value = name(text);
+                let result = self.field.put("AXSelectedText", value.cast());
+                let _: () = msg_send![value, release];
+                if result.is_err()
+                    && self.focused()
+                    && self.field.selection() == Ok(range)
+                    && self.matches(at, old)
+                {
+                    let _ = select(before);
+                }
+                result
+            }
+        }
+    }
+    pub struct Session {
+        d: Dictation,
+        field: Destination,
+        previous: String,
+    }
+    impl Session {
+        pub fn open(pid: i32) -> Result<Self, String> {
+            unsafe {
+                if !trusted() {
+                    return Err("Acessibilidade pendente. Abra Ajustes do Sistema › Privacidade e Segurança › Acessibilidade. A transcrição ficará no app.".into());
+                }
+                if pid <= 0 || pid == std::process::id() as i32 || front() != pid {
+                    return Err("Foque o campo de destino antes de ditar.".into());
+                }
+                let app = own(AXUIElementCreateApplication(pid))?;
+                AXUIElementSetMessagingTimeout(app.0, 0.18);
+                let field = app.get("AXFocusedUIElement")?;
+                if CFGetTypeID(field.0) != AXUIElementGetTypeID() || !field.editable() {
+                    return Err(INCOMPAT.into());
+                }
+                let window = app.get("AXFocusedWindow")?;
+                let range = field.selection()?;
+                let at = range.start as usize;
+                let len = range.len as usize;
+                let count = field.count()?;
+                if len > 4096 || at + len > count {
+                    return Err(INCOMPAT.into());
+                }
+                let previous = field.read(range)?;
+                let l = at.min(16);
+                let r = (count - at - len).min(16);
+                let left = field.read(Range {
+                    start: (at - l) as isize,
+                    len: l as isize,
+                })?;
+                let right = field.read(Range {
+                    start: (at + len) as isize,
+                    len: r as isize,
+                })?;
+                let field = Destination {
+                    pid,
+                    app,
+                    field,
+                    window,
+                    other: count - len,
+                    left,
+                    right,
+                };
+                let d = Dictation::new(at, previous.clone());
+                if !field.check(at, &previous, true) {
+                    return Err(INCOMPAT.into());
+                }
+                Ok(Self { d, field, previous })
+            }
+        }
+        pub fn tick(&mut self) -> bool {
+            if self.d.active() && !self.field.focused() {
+                self.d.invalidate();
+            }
+            self.d.active()
+        }
+        pub fn patch(&mut self, text: &str) -> Result<(), String> {
+            self.d.patch(&mut self.field, text)
+        }
+        pub fn cancel(mut self) -> Result<(), String> {
+            if self.d.modified() {
+                self.d.patch(&mut self.field, &self.previous)?;
+            }
+            Ok(())
+        }
+    }
+}
+pub use dictation::Session;
+
+// An unattached NSTextView exercises AppKit's text storage, cursor and selection.
+// No NSWorkspace, AX trust request, pasteboard, keyboard event or microphone.
+pub fn synthetic_editor(wav: &std::path::Path, model: &std::path::Path) -> Result<(), String> {
+    use crate::live::{Dictation, Field};
+    use cocoa::foundation::NSRange;
+    struct Local {
+        id: id,
+        focused: bool,
+    }
+    impl Drop for Local {
+        fn drop(&mut self) {
+            unsafe {
+                let _: () = msg_send![self.id, release];
+            }
+        }
+    }
+    impl Local {
+        fn read(&self) -> String {
+            unsafe { rust_string(msg_send![self.id, string]) }
+        }
+        fn select(&self, at: usize, n: usize) {
+            unsafe {
+                let _: () = msg_send![self.id,setSelectedRange:NSRange::new(at as _,n as _)];
+            }
+        }
+        fn set(&self, t: &str) {
+            unsafe {
+                let s = NSString::alloc(nil).init_str(t);
+                let _: () = msg_send![self.id,setString:s];
+                let _: () = msg_send![s, release];
+            }
+        }
+    }
+    impl Field for Local {
+        fn check(&self, at: usize, old: &str, initial: bool) -> bool {
+            unsafe {
+                let r: NSRange = msg_send![self.id, selectedRange];
+                let count = old.encode_utf16().count();
+                self.focused
+                    && r.location as usize == if initial { at } else { at + count }
+                    && r.length as usize == if initial { count } else { 0 }
+                    && self
+                        .read()
+                        .encode_utf16()
+                        .skip(at)
+                        .take(count)
+                        .eq(old.encode_utf16())
+            }
+        }
+        fn replace(&mut self, at: usize, old: &str, text: &str) -> Result<(), String> {
+            unsafe {
+                let value = NSString::alloc(nil).init_str(text);
+                let range = NSRange::new(at as _, old.encode_utf16().count() as _);
+                let _: () = msg_send![self.id,insertText:value replacementRange:range];
+                let _: () = msg_send![value, release];
+                Ok(())
+            }
+        }
+    }
+    unsafe {
+        let _pool: id = msg_send![class!(NSAutoreleasePool), new];
+        let _: id = msg_send![class!(NSApplication), sharedApplication];
+        let view: id = msg_send![class!(NSTextView), new];
+        assert!(view != nil);
+        let mut f = Local {
+            id: view,
+            focused: true,
+        };
+        let audio = voz_engine::read_audio(wav)?;
+        let p = voz_engine::transcribe(model, &audio[..audio.len().min(16_000 * 3)], "pt", "")?;
+        let t = voz_engine::transcribe(model, &audio, "pt", "")?;
+        assert!(t.to_lowercase().contains("cidade") && !p.is_empty());
+        let reset = |f: &mut Local| {
+            f.focused = true;
+            f.set("ABClegenda\nFim");
+            f.select(3, 7);
+            Dictation::new(3, "legenda".into())
+        };
+        let mut d = reset(&mut f);
+        d.patch(&mut f, &p)?;
+        assert_eq!(f.read(), format!("ABC{p}\nFim"));
+        println!("Prévia real: {p}");
+        d.patch(&mut f, &t)?;
+        d.patch(&mut f, &t)?;
+        assert_eq!(f.read(), format!("ABC{t}\nFim"));
+        println!("Final: {t}");
+        d.patch(&mut f, "legenda")?;
+        assert_eq!(f.read(), "ABClegenda\nFim");
+        let mut d = reset(&mut f);
+        d.patch(&mut f, "Olá 🌐\nNovo")?;
+        f.focused = false;
+        assert!(d.patch(&mut f, "outra").is_err());
+        assert_eq!(f.read(), "ABCOlá 🌐\nNovo\nFim");
+        let mut d = reset(&mut f);
+        d.patch(&mut f, "teste")?;
+        f.select(2, 0);
+        assert!(d.patch(&mut f, "outra").is_err());
+        assert_eq!(f.read(), "ABCteste\nFim");
+        let mut d = reset(&mut f);
+        d.patch(&mut f, "teste")?;
+        f.set("ABCtexto\nFim");
+        f.select(8, 0);
+        assert!(d.patch(&mut f, "outra").is_err());
+        assert_eq!(f.read(), "ABCtexto\nFim");
+        println!("NSTextView próprio: revisão, seleção, foco simulado, edição, cursor, multilinha e cancelamento passaram.");
+    }
+    Ok(())
+}

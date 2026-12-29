@@ -66,7 +66,7 @@ const HISTORY: &[&str] = &[
 ];
 const STATS: &[&str] = &["stats", "modes"];
 const WORDS: &[&str] = &["vocab", "snippets"];
-const USAGE:&str="VozCapital history|search|read|meetings|stats|modes|export|vocab|snippets --allow-private\nVozCapital mcp [--allow-history] [--allow-stats] [--allow-vocab]\nVozCapital show --allow-window\nVozCapital transcribe ARQUIVO [IDIOMA] | doctor | --help";
+const USAGE:&str="VozCapital history|search|read|meetings|stats|modes|export|vocab|snippets --allow-private\nVozCapital mcp [--allow-history] [--allow-stats] [--allow-vocab] [--allow-transcribe ARQUIVO]\nWAV PCM local até 60 s e 16 MiB, congelado ao iniciar. tools/call transcribe aceita somente language: pt (padrão) ou auto.\nVozCapital show --allow-window\nVozCapital transcribe ARQUIVO [IDIOMA] | doctor | --help";
 fn run(mut args: Vec<String>) -> Result<(), String> {
     let mut command = args.remove(0);
     match command.as_str() {
@@ -121,7 +121,26 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
         }
         "mcp" => {
             let mut tools = Vec::new();
-            for arg in args {
+            let mut sample = None;
+            let mut flags = args.into_iter();
+            while let Some(arg) = flags.next() {
+                if arg == "--allow-transcribe" {
+                    let path = flags
+                        .next()
+                        .filter(|v| {
+                            !v.starts_with("--")
+                                && !v.is_empty()
+                                && !v.starts_with(r"\\")
+                                && !v.starts_with("//")
+                        })
+                        .ok_or(USAGE)?;
+                    if sample.is_some() {
+                        return Err(USAGE.into());
+                    }
+                    sample = Some(voz_engine::freeze_wav(path.as_ref())?);
+                    tools.push("transcribe");
+                    continue;
+                }
                 let group = match arg.as_str() {
                     "--allow-history" => HISTORY,
                     "--allow-stats" => STATS,
@@ -134,7 +153,7 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
                     }
                 }
             }
-            return server(&tools);
+            return server(&tools, sample.as_deref());
         }
         _ => (),
     }
@@ -248,6 +267,9 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 fn schema(name: &str) -> Value {
+    if name == "transcribe" {
+        return json!({"type":"object","properties":{"language":{"type":"string","enum":["pt","auto"],"default":"pt"}},"additionalProperties":false});
+    }
     let mut fields = json!({});
     let mut required = vec![];
     if HISTORY.contains(&name) {
@@ -380,7 +402,7 @@ fn query(db: &Data, name: &str, o: &Value) -> Result<Value, String> {
 fn failure(id: &Value, code: i32, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
 }
-fn server(tools: &[&str]) -> Result<(), String> {
+fn server(tools: &[&str], sample: Option<&[f32]>) -> Result<(), String> {
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     let mut state = 0;
@@ -434,13 +456,43 @@ fn server(tools: &[&str]) -> Result<(), String> {
                         "ping" => ok(json!({})),
                         _ if state != 2 => failure(id, -32002, "Not initialized"),
                         "tools/list" => ok(
-                            json!({"tools":tools.iter().map(|name|json!({"name":name,"description":format!("Consulta local somente leitura: {name}"),"inputSchema":schema(name),"annotations":{"readOnlyHint":true,"openWorldHint":false}})).collect::<Vec<_>>()}),
+                            json!({"tools":tools.iter().map(|name|json!({"name":name,"description":if *name=="transcribe" {"Transcreve somente a amostra congelada pelo operador.".to_string()}else{format!("Consulta local somente leitura: {name}")},"inputSchema":schema(name),"annotations":{"readOnlyHint":true,"openWorldHint":false}})).collect::<Vec<_>>()}),
                         ),
                         "tools/call" => {
                             let name = params["name"].as_str().unwrap_or_default();
                             let empty = json!({});
                             let options = params.get("arguments").unwrap_or(&empty);
-                            if !tools.contains(&name) || validate(name, options).is_err() {
+                            if let ("transcribe", Some(audio)) = (name, sample) {
+                                let language = options
+                                    .get("language")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("pt");
+                                if !options.as_object().is_some_and(|fields| {
+                                    fields.iter().all(|(k, v)| {
+                                        k == "language" && matches!(v.as_str(), Some("pt" | "auto"))
+                                    })
+                                }) || !params.as_object().is_some_and(|p| {
+                                    p.keys().all(|k| {
+                                        matches!(k.as_str(), "name" | "arguments" | "_meta")
+                                    })
+                                }) {
+                                    invalid()
+                                } else {
+                                    match voz_engine::transcribe(
+                                        &super::model(),
+                                        audio,
+                                        language,
+                                        "",
+                                    ) {
+                                        Ok(text) => ok(
+                                            json!({"content":[{"type":"text","text":text}],"isError":false}),
+                                        ),
+                                        Err(_) => ok(
+                                            json!({"content":[{"type":"text","text":"Transcrição local indisponível."}],"isError":true}),
+                                        ),
+                                    }
+                                }
+                            } else if !tools.contains(&name) || validate(name, options).is_err() {
                                 invalid()
                             } else {
                                 match Data::load(&super::folder())

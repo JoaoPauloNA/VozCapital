@@ -56,6 +56,7 @@ O processo encerra ao fechar a entrada. Cada linha contém uma mensagem JSON-RPC
 
 | Argumento | Ferramentas de leitura |
 | --- | --- |
+| --allow-transcribe ARQUIVO | transcribe |
 | --allow-stats | stats, modes |
 | --allow-vocab | vocab, snippets |
 | --allow-history | history, search, read, meetings, search_meetings, read_meeting |
@@ -65,3 +66,19 @@ A última permissão inclui texto original, notas, resumo e transcrição por me
 ## Exibir a janela
 
 Com a interface já aberta, execute `"$voz" show --allow-window` usando a mesma pasta VOZ_DATA. O processo solicita a exibição por um marcador local e a janela consome o pedido no próximo ciclo da interface. O comando só confirma o envio. A gravação e as autorizações do macOS continuam sob controle do usuário. Enquanto o aplicativo detiver a trava .writer.lock, consultas leem a última versão salva. Encerre pelo menu para liberar a escrita. O sistema libera a trava ao encerrar o processo, mesmo que o arquivo permaneça no disco.
+
+## Transcrever uma amostra autorizada
+
+Execute na pasta que contém o aplicativo e Exemplo.wav. O operador escolhe o arquivo antes da sessão. O Whisper Base processa o áudio localmente. O cliente recebe o texto e pode compartilhá-lo conforme as próprias configurações. Use um cliente de confiança.
+
+```bash
+voz="$PWD/VozCapital.app/Contents/MacOS/VozCapital"
+"$voz" mcp --allow-transcribe "$PWD/Exemplo.wav" <<'RPC'
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"teste","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"transcribe","arguments":{"language":"pt"}}}
+RPC
+```
+
+O resultado fica em `result.content[0].text`. O único argumento opcional é `language`, com `pt` como padrão e `auto` para detectar o idioma. Caminhos vindos do cliente são recusados. Sem a opção inicial, a ferramenta fica ausente. O processo lê uma vez um arquivo regular local WAV PCM inteiro, mono ou estéreo, 8 a 96 kHz, 8, 16, 24 ou 32 bits, entre 0,1 e 60 segundos e até 16 MiB. O áudio fica na memória até o encerramento. Alterar o arquivo depois do início da sessão não muda a amostra. A transcrição não usa microfone, rede ou histórico. Feche a entrada para encerrar e reinicie com outro arquivo para mudar a autorização.
