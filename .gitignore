@@ -1,0 +1,27 @@
+# Compilação e pacotes locais
+target/
+*.app/
+*.zip
+*.exe
+*.dmg
+/Linux/VozCapital
+.DS_Store
+*.log
+
+# Modelos de inferência obtidos separadamente
+*.safetensors
+*.gguf
+/model/
+/llm/
+/modelos/
+
+# Dados locais e credenciais
+.env
+.env.*
+dados.json
+.writer.lock
+/gravações/
+/gravacoes/
+/historico/
+*.pem
+*.key
