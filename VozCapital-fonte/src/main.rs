@@ -12,6 +12,10 @@ mod live;
 mod mac;
 #[cfg(target_os = "macos")]
 mod permission;
+#[cfg(target_os="macos")]
+mod codex_probe;
+#[cfg(target_os="macos")]
+mod electron;
 #[cfg(target_os = "macos")]
 fn codex_panel(ui: &mut egui::Ui) -> bool {
     const ID: &str = "com.openai.codex";
@@ -36,7 +40,7 @@ fn codex_panel(ui: &mut egui::Ui) -> bool {
         }
         ui.label(match &state {
             Ok(true) => "ChatGPT / Codex • Acessibilidade permitida",
-            Ok(false) => "ChatGPT / Codex • pendente. Autorize e volte ao painel.",
+            Ok(false) => "O macOS não confirmou acesso desta cópia ao Codex. Clique em Autorizar e escolha ChatGPT / Codex. Confira a versão aberta em Ajustes → Privacidade e Segurança → Acessibilidade.",
             Err(e) => e.as_str(),
         });
     });
@@ -99,6 +103,8 @@ fn folder() -> PathBuf {
         })
 }
 fn main() -> eframe::Result {
+    #[cfg(target_os="macos")]
+    if codex_probe::dispatch(){return Ok(())}
     #[cfg(target_os = "macos")]
     if std::env::args_os()
         .nth(1)
@@ -1297,7 +1303,7 @@ impl App {
                 #[cfg(target_os = "macos")]
                 {
                     ui.label("Clique no campo e use o atalho exibido em Ajustes. Pelo botão, volte ao editor em quatro segundos.");
-                    self.dirty|=ui.checkbox(&mut self.db.compatible,"Compatibilidade Electron • permitir AXValue apenas em campo vazio sem escrita direta").changed();
+                    self.dirty|=ui.checkbox(&mut self.db.compatible,"Outros editores • usar AXValue em campo vazio. No Codex vazio a compatibilidade é automática.").changed();
                     ui.label("Use um campo vazio de texto simples. Revisões divergentes interrompem a escrita. Cancelar mantém o trecho nesse modo.");
                 }
                 if self.db.context.restore {
@@ -1486,7 +1492,7 @@ impl App {
                 ui.separator();
                 metadata(
                     ui,
-                    "VozCapital   /   0.3.3     •     Whisper Base + Qwen2.5",
+                    "VozCapital   /   0.3.4     •     Whisper Base + Qwen2.5",
                 );
             }
         }
@@ -1717,7 +1723,7 @@ impl eframe::App for App {
                     #[cfg(target_os = "macos")]
                     if self.field_test {
                         self.field_test = false;
-                        match mac::Session::open(mac::front(), self.db.compatible).and_then(
+                        match mac::Session::empty_only_with_mode(mac::front(), self.db.compatible).and_then(
                             |mut d| {
                                 d.test_empty()?;
                                 d.preview("Teste")?;
@@ -2038,7 +2044,7 @@ impl eframe::App for App {
                         self.stop_playing();
                         std::process::exit(0)
                     }
-                    metadata(ui, "VozCapital  ·  0.3.3");
+                    metadata(ui, "VozCapital  ·  0.3.4");
                     ui.separator();
                     if !self.settings_menu && nav(ui, FOOTER, self.page) {
                         self.settings_menu = true;

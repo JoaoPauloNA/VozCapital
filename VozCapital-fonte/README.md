@@ -1,4 +1,4 @@
-# VozCapital 0.3.1 para macOS
+# VozCapital 0.3.4 para macOS
 
 O VozCapital converte fala em texto no Mac com Whisper Base multilíngue. Para experimentar sem usar o microfone, abra **VozCapital.app** com dois cliques, escolha **Importar mídia** e selecione um arquivo com fala. Para MP3, M4A, AIFF, MOV e MP4, o macOS converte o áudio temporariamente em WAV pelo afconvert. A compatibilidade depende do codec. Você também pode arrastar o WAV para a janela. O primeiro resultado aparece em **Início**. O reconhecimento funciona offline com o modelo incluído.
 
@@ -139,3 +139,17 @@ Na tela Ditado, ative a inserção ao vivo e escolha **Autorizar ChatGPT / Codex
 Se o sistema não oferecer autorização específica, abra Ajustes do Sistema › Privacidade e Segurança › Acessibilidade e confira o VozCapital e o destino. Se o acesso continuar sem confirmação, use **Copiar**. Para verificar a inserção, clique em **Testar sem microfone** e foque um campo vazio no aplicativo escolhido durante os quatro segundos. Confira a prévia e o resultado final antes de remover o teste.
 
 Ao iniciar e antes de cada escrita, o VozCapital consulta silenciosamente o identificador do aplicativo em foco. No macOS 27.3, cada destino exige acesso próprio. Uma consulta inconclusiva bloqueia a escrita. Em sistemas anteriores sem essa API, vale a autorização tradicional. O botão de autorização é exclusivo do ChatGPT / Codex.
+
+## Ditado na mensagem do Codex · 0.3.4
+
+1. Use a mesma cópia assinada que recebeu a autorização. No painel confira o estado por aplicativo. Se o macOS não confirmar, clique em Autorizar ChatGPT / Codex e verifique a permissão específica dessa cópia em Ajustes. Depois de atualizar uma assinatura local, o sistema pode pedir nova autorização. A consulta de autorização não testa a escrita.
+2. Deixe a caixa de mensagem vazia com o cursor ativo. Use o atalho do painel (Control Shift R por padrão) e mantenha o foco no mesmo editor. A alternativa do botão permite voltar ao campo em quatro segundos. Se o Codex anunciar somente AXValue gravável, o VozCapital usa automaticamente essa via em mensagem vazia e confere o trecho, o cursor e o destino antes e depois de cada revisão.
+3. Ao trocar de campo ou editar o trecho, confira a prévia. Quando o campo não oferece contagem, seleção ou confirmação da alteração, a inserção é suspensa. O histórico permite recuperar o resultado se estiver habilitado.
+
+### Diagnóstico opcional do próprio aplicativo
+
+O modo `--codex-status` mostra apenas a resposta silenciosa para com.openai.codex. Use a mesma cópia por Launch Services para conferir sua autorização. O executável solto no terminal pode ter outra identidade de autorização. A 0.3.3 não oferece esse comando.
+
+Somente após confirmar acesso, para teste assistido com foco já confirmado na caixa de mensagem vazia do Codex, use `--codex-field` para conferir campo, seleção, tamanho e via de escrita. O modo separado `--codex-live-test` escreve duas prévias e um final do áudio sintético incluído usando o motor local e a sessão de ditado. Ele tenta remover apenas o próprio texto confirmado. Nunca envia a mensagem. Mantenha o cursor parado e revise o campo se houver interrupção. Os diagnósticos não concedem permissões e não informam o texto do editor.
+
+Se o Codex em foco não informar nenhum elemento focado depois da confirmação de acesso, o ditado tenta habilitar temporariamente a árvore de acessibilidade do Electron. O pedido se limita ao processo do Codex e pressupõe que o estado anterior possa ser consultado. Uma árvore já ativa é preservada. A sessão tenta restaurar o estado anterior ao terminar. Acesso não confirmado, versão incompatível ou foco inseguro interrompem a inserção. O recurso depende do comportamento da versão do editor e da autorização concedida a esta instalação no Mac.

@@ -627,6 +627,11 @@ mod dictation {
     #[link(name = "ApplicationServices", kind = "framework")]
     extern "C" {
         fn AXUIElementCreateApplication(pid: i32) -> Handle;
+        static kCFBooleanTrue: Handle;
+        static kCFBooleanFalse: Handle;
+        fn CFBooleanGetTypeID()->usize;
+        fn CFBooleanGetValue(value:Handle)->u8;
+        fn AXUIElementGetPid(el:Handle,pid:*mut i32)->i32;
         fn AXUIElementCopyAttributeValue(el: Handle, k: id, out: *mut Handle) -> i32;
         fn AXUIElementCopyParameterizedAttributeValue(
             el: Handle,
@@ -664,7 +669,39 @@ mod dictation {
     unsafe fn name(t: &str) -> id {
         NSString::alloc(nil).init_str(t)
     }
+    struct Electron(i32,Owned);
+    type TreeLease=crate::electron::Lease<Electron>;
+    impl crate::electron::Tree for Electron{
+        type Element=Owned;
+        fn same_target(&self)->bool{
+            front()==self.0 && bundle(self.0)=="com.openai.codex" && target_access(self.0).is_ok()
+        }
+        fn focused(&self)->Option<Owned>{self.1.get("AXFocusedUIElement").ok()}
+        fn enabled(&self)->Option<bool>{
+            let flag=self.1.get("AXManualAccessibility").ok()?;
+            unsafe {
+                if CFGetTypeID(flag.0)!=CFBooleanGetTypeID(){return None;}
+                Some(CFBooleanGetValue(flag.0)!=0)
+            }
+        }
+        fn set(&self,on:bool)->bool{
+            if bundle(self.0)!="com.openai.codex" || target_access(self.0).is_err() || (on && front()!=self.0){return false}
+            let value=unsafe{if on{kCFBooleanTrue}else{kCFBooleanFalse}};
+            !value.is_null() && self.1.put("AXManualAccessibility",value).is_ok()
+        }
+    }
+    fn focused_field(app:&Owned,pid:i32)->Result<(Owned,Option<TreeLease>),String>{
+        if let Ok(field)=app.get("AXFocusedUIElement"){return Ok((field,None))}
+        if bundle(pid)!="com.openai.codex"{return Err("Foco AX indisponível. Clique no editor.".into())}
+        let second=unsafe{own(AXUIElementCreateApplication(pid))?};
+        unsafe{AXUIElementSetMessagingTimeout(second.0,0.18);}
+        crate::electron::acquire(Electron(pid,second))
+    }
     impl Owned {
+        fn belongs_to(&self,pid:i32)->bool{
+            let mut actual=0;
+            unsafe{AXUIElementGetPid(self.0,&mut actual)==0 && actual==pid}
+        }
         fn get(&self, k: &str) -> Result<Self, String> {
             unsafe {
                 let key = name(k);
@@ -800,6 +837,8 @@ mod dictation {
             unsafe {
                 front() == self.pid
                     && target_access(self.pid).is_ok()
+                    && self.field.belongs_to(self.pid)
+                    && self.window.belongs_to(self.pid)
                     && self
                         .app
                         .get("AXFocusedUIElement")
@@ -830,6 +869,9 @@ mod dictation {
         fn direct(&self) -> bool {
             self.direct
         }
+        fn owns_value(&self)->bool{
+            !self.direct && self.other==0 && bundle(self.pid)=="com.openai.codex"
+        }
         fn unicode(&mut self, delta: &str) -> bool {
             // Only this session owns the complete, initially empty plain field.
             if self.direct || self.other != 0 || !self.focused() {
@@ -850,7 +892,7 @@ mod dictation {
             if old != self.expected {
                 return false;
             }
-            let text = format!("{old}{delta}");
+            let text = if self.owns_value(){delta.to_owned()}else{format!("{old}{delta}")};
             unsafe {
                 let value = name(&text);
                 let result = self.focused()
@@ -928,11 +970,21 @@ mod dictation {
     }
     pub struct Session {
         d: Dictation,
+        _tree:Option<TreeLease>,
         field: Destination,
         previous: String,
     }
     impl Session {
-        pub fn open(pid: i32, compatible: bool) -> Result<Self, String> {
+        pub fn open(pid:i32,compatible:bool)->Result<Self,String>{
+            Self::open_checked(pid,compatible,false)
+        }
+        pub fn empty_only(pid:i32)->Result<Self,String>{
+            Self::open_checked(pid,false,true)
+        }
+        pub fn empty_only_with_mode(pid:i32, compatible:bool)->Result<Self,String>{
+            Self::open_checked(pid,compatible,true)
+        }
+        fn open_checked(pid: i32, compatible: bool, empty:bool) -> Result<Self, String> {
             unsafe {
                 if pid <= 0 || pid == std::process::id() as i32 || front() != pid {
                     return Err("Foque o campo de destino antes de ditar.".into());
@@ -940,21 +992,28 @@ mod dictation {
                 target_access(pid)?;
                 let app = own(AXUIElementCreateApplication(pid))?;
                 AXUIElementSetMessagingTimeout(app.0, 0.18);
-                let field = app.get("AXFocusedUIElement")?;
-                if CFGetTypeID(field.0) != AXUIElementGetTypeID() || !field.editable() {
+                let (field,tree)=focused_field(&app,pid)?;
+                if front()!=pid || target_access(pid).is_err(){return Err("O campo perdeu foco ou autorização.".into());}
+                if CFGetTypeID(field.0) != AXUIElementGetTypeID() || !field.belongs_to(pid) || !field.editable() {
                     return Err(INCOMPAT.into());
                 }
-                let window = app.get("AXFocusedWindow")?;
-                let range = field.selection()?;
+                if empty && field.get("AXRole").and_then(|v|v.as_text()).as_deref()!=Ok("AXTextArea"){
+                    return Err("Teste requer uma caixa de texto comum.".into());
+                }
+                let window = app.get("AXFocusedWindow").map_err(|_|"Janela ativa indisponível.".to_string())?;
+                if !window.belongs_to(pid){return Err("Janela fora do destino.".into())}
+                let range = field.selection().map_err(|_|"Cursor não disponível. Clique na caixa de texto.")?;
                 let at = range.start as usize;
                 let len = range.len as usize;
-                let count = field.count()?;
+                let count = field.count().map_err(|_|"O campo não informou o tamanho do texto. Use a prévia local.")?;
+                if empty && (count!=0 || at!=0 || len!=0){return Err("Teste requer campo vazio e cursor no início.".into());}
                 if len > 4096 || at + len > count {
                     return Err(INCOMPAT.into());
                 }
                 let direct =
                     field.writable("AXSelectedTextRange") && field.writable("AXSelectedText");
-                if !direct && (!compatible || count != 0 || !field.writable("AXValue")) {
+                let codex_empty=count==0 && bundle(pid)=="com.openai.codex" && field.get("AXRole").and_then(|r|r.as_text()).is_ok_and(|r|matches!(r.as_str(),"AXTextArea"|"AXTextField"));
+                if !direct && (!(compatible||codex_empty) || count != 0 || !field.writable("AXValue")) {
                     return Err("Sem escrita direta. Ative Compatibilidade em Ditado e use um campo vazio com AXValue gravável.".into());
                 }
                 let previous = field.read(range)?;
@@ -983,8 +1042,12 @@ mod dictation {
                 if !field.check(at, &previous, true) {
                     return Err(INCOMPAT.into());
                 }
-                Ok(Self { d, field, previous })
+                Ok(Self { d, _tree:tree, field, previous })
             }
+        }
+        pub fn clear_probe(mut self)->Result<(),String>{
+            self.test_empty()?;
+            self.d.patch(&mut self.field,"")
         }
         pub fn test_empty(&self) -> Result<(), String> {
             if self.field.other == 0 && self.previous.is_empty() {

@@ -27,5 +27,6 @@ for file in model.gguf tokenizer.json; do
         cp "$llm/$file" "$pkg/Resources/llm/"
     fi
 done
+cp ../Exemplo.wav "$pkg/Resources/Exemplo.wav"
 codesign --force --sign - "$out"
 bash tests/app.sh

@@ -9,6 +9,9 @@ pub fn choose_key(first: usize, mut register: impl FnMut(usize) -> bool) -> Opti
     })
 }
 pub trait Field {
+    fn owns_value(&self) -> bool {
+        false
+    }
     fn direct(&self) -> bool {
         true
     }
@@ -48,10 +51,14 @@ impl Dictation {
                     "Use um cursor sem seleção e uma única linha. Confira a prévia.".into(),
                 );
             }
-            let Some(delta) = text.strip_prefix(&self.old) else {
+            let Some(delta) = (if f.owns_value() {
+                Some(text)
+            } else {
+                text.strip_prefix(&self.old)
+            }) else {
                 return Err("Revisão incompatível. Confira o trecho antes de copiar.".into());
             };
-            if !delta.is_empty() && (!f.unicode(delta) || !f.check(self.at, text, false)) {
+            if text != self.old && (!f.unicode(delta) || !f.check(self.at, text, false)) {
                 return Err("Digitação não confirmada. Confira a prévia.".into());
             }
             self.initial = false;
