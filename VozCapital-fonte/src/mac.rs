@@ -610,7 +610,7 @@ pub fn target_access(pid: i32) -> Result<(), String> {
     if crate::permission::status(&app)? {
         Ok(())
     } else if app=="com.openai.codex" {
-        Err("Acessibilidade pendente para ChatGPT / Codex. Use Autorizar no painel.".into())
+        Err("Codex sem acesso confirmado. Após Autorizar, confira Solicitações recentes em Ignorar Proteção do Sistema e dos Apps.".into())
     } else {
         Err("Acessibilidade pendente para o editor escolhido. Confira Ajustes e use Copiar.".into())
     }
@@ -1060,10 +1060,13 @@ mod dictation {
             if !self.d.active() {
                 return "Inserção suspensa • confira a prévia";
             }
+            if self.d.modified(){
+                return "Prévia confirmada no campo";
+            }
             if self.field.direct {
-                "Campo confirmado • AX direto"
+                "AX direto • aguardando prévia"
             } else {
-                "Campo vazio • compatibilidade AX"
+                "AX compatível • aguardando prévia"
             }
         }
         pub fn preview(&mut self, text: &str) -> Result<(), String> {

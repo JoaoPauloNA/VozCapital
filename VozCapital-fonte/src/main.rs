@@ -39,12 +39,27 @@ fn codex_panel(ui: &mut egui::Ui) -> bool {
                 .data_mut(|d| d.insert_temp(key, (Instant::now(), state.clone())));
         }
         ui.label(match &state {
-            Ok(true) => "ChatGPT / Codex • Acessibilidade permitida",
-            Ok(false) => "O macOS não confirmou acesso desta cópia ao Codex. Clique em Autorizar e escolha ChatGPT / Codex. Confira a versão aberta em Ajustes → Privacidade e Segurança → Acessibilidade.",
+            Ok(true) => "Codex • autorização confirmada. Confira a inserção na caixa de mensagem.",
+            Ok(false) => "Apenas a prévia local está disponível para o Codex. O macOS ainda não confirmou o acesso desta cópia.",
             Err(e) => e.as_str(),
         });
     });
+    if !matches!(state,Ok(true)) {
+        ui.label("Após Autorizar, abra Privacidade e Segurança → Ignorar Proteção do Sistema e dos Apps → Adicionar (+) → Solicitações recentes → VozCapital.");
+        ui.label("Em Escolher apps, selecione somente ChatGPT / Codex. Volte à mesma cópia do VozCapital para conferir.");
+    }
     matches!(state, Ok(true))
+}
+
+#[cfg(target_os = "macos")]
+fn privacy_settings(ui:&mut egui::Ui){
+    // Only use the root of the privacy pane. There is no verified public
+    // fragment for the OS-specific application selection sheet.
+    if ui.button("Abrir Privacidade e Segurança").clicked(){
+        let _=Command::new("open")
+            .arg("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")
+            .spawn();
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -1081,9 +1096,7 @@ impl App {
         #[cfg(target_os = "macos")]
         if self.db.paste && !self.db.meeting {
             if !codex_panel(ui) {
-                if ui.button("Abrir Acessibilidade").clicked() {
-                    let _=Command::new("open").arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility").spawn();
-                }
+                privacy_settings(ui);
             }
             {
                 metadata(
@@ -1330,9 +1343,7 @@ impl App {
                     )
                     .changed();
                 #[cfg(target_os = "macos")]
-                if ui.button("Abrir permissões de Acessibilidade").clicked() {
-                    let _=Command::new("open").arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility").spawn();
-                }
+                privacy_settings(ui);
                 ui.horizontal(|ui| {
                     if ui.button("Listar microfones").clicked() {
                         match voz_engine::devices() {
@@ -1449,11 +1460,11 @@ impl App {
                 });
                 #[cfg(target_os = "macos")]
                 {
-                    codex_panel(ui);
+                    if !codex_panel(ui){privacy_settings(ui);}
                 }
                 #[cfg(target_os="macos")]
                 ui.horizontal(|ui|{
-                    for (title,url) in [("Microfone","Microphone"),("Acessibilidade","Accessibility"),("Entrada de som","Sound-Settings.extension")]{if ui.button(title).clicked(){
+                    for (title,url) in [("Microfone","Microphone"),("Entrada de som","Sound-Settings.extension")]{if ui.button(title).clicked(){
                         let link=if url.starts_with("Sound"){format!("x-apple.systempreferences:com.apple.{url}")}else{format!("x-apple.systempreferences:com.apple.preference.security?Privacy_{url}")};
                         let _=Command::new("open").arg(link).spawn();
                     }}
@@ -1492,7 +1503,7 @@ impl App {
                 ui.separator();
                 metadata(
                     ui,
-                    "VozCapital   /   0.3.4     •     Whisper Base + Qwen2.5",
+                    "VozCapital   /   0.3.5     •     Whisper Base + Qwen2.5",
                 );
             }
         }
@@ -2044,7 +2055,7 @@ impl eframe::App for App {
                         self.stop_playing();
                         std::process::exit(0)
                     }
-                    metadata(ui, "VozCapital  ·  0.3.4");
+                    metadata(ui, "VozCapital  ·  0.3.5");
                     ui.separator();
                     if !self.settings_menu && nav(ui, FOOTER, self.page) {
                         self.settings_menu = true;

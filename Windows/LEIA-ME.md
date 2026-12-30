@@ -1,4 +1,4 @@
-# VozCapital 0.3.4 para Windows x64
+# VozCapital 0.3.5 para Windows x64
 
 Extraia o pacote inteiro em uma pasta gravável. Abra **VozCapital.exe**. Guarde as pastas **model** e **llm** junto do executável. O reconhecimento usa Whisper Base e a reescrita usa Qwen2.5 local. O pacote é uma compilação cruzada de teste para Windows x64, sem assinatura de distribuidor. Não há confirmação de funcionamento em hardware Windows nesta rodada. O alvo ARM64 passou pela verificação de tipos, sem binário ARM64 nesta pasta.
 
@@ -15,7 +15,7 @@ Em **Ajustes → Ditado e áudio**, escolha o dispositivo e confira o atalho glo
 
 O histórico fica na pasta VozCapital dentro de LOCALAPPDATA ou, na ausência dela, APPDATA. Use VOZ_DATA para uma pasta de teste separada. Não compartilhe o histórico com uma instância em execução. O arquivo de dados pode guardar texto e gravações sem criptografia própria. Para rever sua escolha, abra **Ajustes → Privacidade**.
 
-## Reuniões e desenho na versão 0.3.4
+## Reuniões e desenho na versão 0.3.5
 
 Em Reuniões, importe uma agenda ICS local, selecione Vincular e escolha o arquivo de reunião. Lembretes são optativos e dependem do app aberto. Agrupar vozes é uma estimativa local por fonte. Revise os turnos junto ao texto original. Nos Modos use Ctrl Shift 1–6 com a janela ativa. No Desenho, importe uma imagem sintética, escolha Recortar região e revise a prévia antes de anexar. Para transferir ao editor, exporte o PNG. Consulte README.md dos fontes para as limitações de plataforma.
 

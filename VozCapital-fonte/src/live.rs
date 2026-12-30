@@ -87,6 +87,11 @@ impl Dictation {
             return self.patch(f, text);
         }
         let stable = text.trim_end_matches(|c: char| c.is_ascii_punctuation() || c.is_whitespace());
+        // A punctuation-only hypothesis must not clear an earlier partial or
+        // advance the session to "confirmed" before the first insertion.
+        if stable.is_empty() {
+            return Ok(());
+        }
         self.patch(f, stable)
     }
     pub fn active(&self) -> bool {

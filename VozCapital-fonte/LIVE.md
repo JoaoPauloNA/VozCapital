@@ -1,9 +1,9 @@
-# Ditado no campo de mensagem do Codex · VozCapital 0.3.4
+# Ditado no campo de mensagem do Codex · VozCapital 0.3.5
 
 ## Autorizar a cópia certa
 
-1. Abra o VozCapital.app 0.3.4 que pretende usar. Na tela Ditado, confira **Inserir ao vivo no campo de origem** e o atalho exibido. No Mac o padrão é **Control Shift R**. Se outra combinação estiver registrada, use a que o painel mostra.
-2. Clique em **Autorizar ChatGPT / Codex**. Se o macOS oferecer **Escolher apps** (Choose Apps), selecione apenas o destino de identificador `com.openai.codex`. Em Ajustes do Sistema → Privacidade e Segurança, confira **System & App Protection Override** se disponível, na linha do VozCapital em uso. Para limitar o acesso, prefira **Ask First** quando oferecido e confirme o pedido específico ao usar. A seção Acessibilidade geral pode apresentar opções diferentes. Se a autorização individual faltar, pare e consulte a [orientação da Apple](https://support.apple.com/en-us/149699). Evite acesso amplo. A permissão do Terminal ou de outro editor não comprova acesso da janela ao Codex.
+1. Abra o VozCapital.app 0.3.5 que pretende usar. Na tela Ditado, confira **Inserir ao vivo no campo de origem** e o atalho exibido. No Mac o padrão é **Control Shift R**. Se outra combinação estiver registrada, use a que o painel mostra.
+2. Clique em **Autorizar ChatGPT / Codex** na janela do VozCapital. Quando o pedido estiver pendente no macOS 27.3, siga **Ajustes do Sistema → Privacidade e Segurança → Ignorar Proteção do Sistema e dos Apps → Adicionar (+) → Solicitações recentes → VozCapital**. Em **Escolher apps**, marque somente ChatGPT / Codex (`com.openai.codex`), com confirmação por uso se preferir. Volte ao mesmo pacote aberto pelo Finder e confira o painel. O botão **Abrir Privacidade e Segurança** aponta para a categoria inicial. Se o sistema não abrir a categoria, siga o caminho manual. Não é preciso conceder controle sobre todos os aplicativos. [Ajuda da Apple](https://support.apple.com/en-us/149699).
 3. Se aparecer pendência, confira se autorizou a mesma instalação. No macOS 27.3 ou posterior, a ausência da chave de autorização específica bloqueia a tentativa. Em versões anteriores sem essa chave, o app só consulta o estado legado preexistente. Os diagnósticos abaixo não abrem pedidos de autorização.
 
 ## Usar o ditado
@@ -54,3 +54,7 @@ O macOS avalia a requisição de Acessibilidade conforme o processo e a atribui�
 Para ditar pela janela ou pelo atalho, confira o **painel da instalação aberta pelo Finder**. Use a consulta por Launch Services descrita acima, na mesma cópia. Se o executável solto mostrar `allowed` e o pacote retornar `denied`, interrompa o teste. Feche cópias antigas antes de conferir manualmente a instalação e o destino ChatGPT / Codex nos Ajustes do macOS. A troca de assinatura local pode exigir nova autorização para a cópia atual. Confira novamente no painel e prossiga somente após confirmar o acesso específico. Nunca use o executável solto como atalho para inserir texto ou como prova da autorização do aplicativo aberto pelo Finder.
 
 A preferência de compatibilidade para outros editores também vale para o botão **Testar sem microfone**. Use uma caixa comum vazia. Com a preferência desligada, o teste recusa editores que dependem de AXValue. A exceção automática continua limitada ao Codex em campo compatível vazio.
+
+### Interpretar a inserção ao vivo na versão 0.3.5
+
+Com o cursor na caixa de mensagem, acione o atalho do painel. “Aguardando prévia” indica que o campo foi validado e que ainda falta confirmar o texto. “Prévia confirmada no campo” aparece após a alteração e a conferência do trecho. Se o foco mudar, pare e confira a edição. Se o painel mostrar apenas a prévia local, confira a solicitação recente da mesma cópia. O status do Terminal não comprova a permissão da janela. A assinatura local muda com o executável e uma cópia nova pode exigir nova confirmação.

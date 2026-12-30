@@ -76,7 +76,19 @@ let mut d=Session::open(10,true).unwrap();WIN+=1;assert!(d.patch("abc").is_err()
 let mut d=Session::open(10,true).unwrap();TRUST=false;assert!(d.patch("abc").is_err());TRUST=true;
 TEXT=String::new();
 let mut c=Session::empty_only(10).unwrap();
+// QA70: punctuation before speech must not confirm an empty insertion.
+let baseline=WRITES;
+c.preview("...").unwrap();
+assert_eq!(WRITES,baseline,"QA70: nenhuma escrita vazia");
+assert!(c.status().contains("aguardando prévia"));
+assert!(TEXT.is_empty());
 c.preview("amanha").unwrap();
+let inserted=WRITES;
+assert!(c.status().contains("Prévia confirmada"));
+c.preview(" ?! ... ").unwrap();
+assert_eq!(TEXT,"amanha","QA70: preservar prévia válida");
+assert_eq!(WRITES,inserted);
+assert!(c.status().contains("Prévia confirmada"));
 c.patch("amanhã").unwrap();
 assert_eq!(TEXT,"amanhã");
 c.clear_probe().unwrap();
