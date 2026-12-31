@@ -62,19 +62,21 @@ extern "C" {
     fn CGEventPostToPid(pid: i32, event: Handle);
     fn CFRelease(obj: Handle);
 }
-static ACTION: Mutex<std::collections::VecDeque<usize>> =
+static ACTION: Mutex<std::collections::VecDeque<(usize, Option<i32>)>> =
     Mutex::new(std::collections::VecDeque::new());
 static APP: std::sync::OnceLock<eframe::egui::Context> = std::sync::OnceLock::new();
 pub fn watch(ctx: &eframe::egui::Context) {
     let _ = APP.set(ctx.clone());
 }
 fn notify(n: usize) {
-    ACTION.lock().unwrap().push_back(n);
+    // Resolve the application before the UI's next repaint can change focus.
+    let origin = (n==1).then(front);
+    ACTION.lock().unwrap().push_back((n,origin));
     if let Some(ctx) = APP.get() {
         ctx.request_repaint_of(eframe::egui::ViewportId::ROOT);
     }
 }
-pub fn action() -> usize {
+pub fn action_with_origin() -> (usize,Option<i32>) {
     ACTION.lock().unwrap().pop_front().unwrap_or_default()
 }
 extern "C" fn pressed(_: Handle, event: Handle, _: Handle) -> i32 {
@@ -602,6 +604,18 @@ pub fn window_visible(yes: bool) {
 }
 
 // Check the specific grant before accessing the focused field.
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGPreflightPostEventAccess() -> bool;
+    fn CGEventSourceFlagsState(state: i32) -> u64;
+    fn CGEventKeyboardSetUnicodeString(event: Handle, count: usize, text: *const u16);
+}
+
+// Preflight only. No access request or global event tap.
+pub fn posting_allowed() -> bool {
+    unsafe { CGPreflightPostEventAccess() }
+}
+
 pub fn target_access(pid: i32) -> Result<(), String> {
     let app = bundle(pid);
     if app.is_empty() {
@@ -639,6 +653,11 @@ mod dictation {
             arg: Handle,
             out: *mut Handle,
         ) -> i32;
+        fn AXUIElementCopyParameterizedAttributeNames(el:Handle,out:*mut Handle)->i32;
+        fn CFAttributedStringGetTypeID()->usize;
+        fn CFAttributedStringGetString(attr:Handle)->Handle;
+        fn CFArrayGetCount(a:Handle)->isize;
+        fn CFArrayGetValueAtIndex(a:Handle,index:isize)->Handle;
         fn AXUIElementIsAttributeSettable(el: Handle, k: id, res: *mut u8) -> i32;
         fn AXUIElementSetAttributeValue(el: Handle, k: id, arg: Handle) -> i32;
         fn AXUIElementSetMessagingTimeout(el: Handle, seconds: f32) -> i32;
@@ -755,19 +774,37 @@ mod dictation {
                     return Ok(String::new());
                 }
                 let arg = own(AXValueCreate(4, (&range as *const Range).cast()))?;
-                let key = name("AXStringForRange");
-                let mut result = null_mut();
-                let err =
-                    AXUIElementCopyParameterizedAttributeValue(self.0, key, arg.0, &mut result);
-                let _: () = msg_send![key, release];
-                if err != 0 {
-                    return Err(INCOMPAT.into());
+                // AXAttributedStringForRange is also bounded. Never request
+                // AXValue as a read fallback or infer text from a placeholder.
+                for method in ["AXStringForRange","AXAttributedStringForRange"]{
+                    let key=name(method);
+                    let mut result=null_mut();
+                    let err=AXUIElementCopyParameterizedAttributeValue(self.0,key,arg.0,&mut result);
+                    let _: ()=msg_send![key,release];
+                    if err!=0{continue}
+                    let value=own(result)?;
+                    let raw=if CFGetTypeID(value.0)==CFAttributedStringGetTypeID(){
+                        CFAttributedStringGetString(value.0)
+                    }else{value.0};
+                    if raw.is_null() || CFGetTypeID(raw)!=CFStringGetTypeID(){return Err(INCOMPAT.into())}
+                    let text=rust_string(raw as id);
+                    if text.encode_utf16().count()!=range.len as usize{return Err(INCOMPAT.into())}
+                    return Ok(text);
                 }
-                let text = own(result)?.as_text()?;
-                if text.encode_utf16().count() != range.len as usize {
-                    return Err(INCOMPAT.into());
-                }
-                Ok(text)
+                Err("Leitura do intervalo não suportada. Ditado somente na prévia.".into())
+            }
+        }
+        fn supports_range(&self)->bool {
+            unsafe{
+                let mut names=null_mut();
+                if AXUIElementCopyParameterizedAttributeNames(self.0,&mut names)!=0{return false}
+                let Ok(list)=own(names)else{return false};
+                ["AXStringForRange","AXAttributedStringForRange"].iter().any(|method|{
+                    let key=name(method);
+                    let ok=(0..CFArrayGetCount(list.0)).any(|i|CFEqual(CFArrayGetValueAtIndex(list.0,i),key.cast())!=0);
+                    let _:()=msg_send![key,release];
+                    ok
+                })
             }
         }
         fn writable(&self, k: &str) -> bool {
@@ -827,6 +864,7 @@ mod dictation {
         field: Owned,
         window: Owned,
         expected: String,
+        native_at: Option<usize>,
         direct: bool,
         other: usize,
         left: String,
@@ -866,13 +904,51 @@ mod dictation {
         }
     }
     impl Field for Destination {
+        fn failure_stage(&self, at:usize, old:&str, initial:bool)->&'static str{
+            if front()!=self.pid{return "Aplicativo de origem saiu do primeiro plano."}
+            if target_access(self.pid).is_err(){return "A autorização do aplicativo de origem mudou."}
+            let Ok(window)=self.app.get("AXFocusedWindow")else{return "Janela em foco não confirmada."};
+            if unsafe{CFEqual(window.0,self.window.0)==0}{return "Janela de origem mudou."}
+            let Ok(field)=self.app.get("AXFocusedUIElement")else{return "Editor em foco não informado pelo aplicativo."};
+            if unsafe{CFEqual(field.0,self.field.0)==0}{return "Identidade do editor mudou. Clique novamente no campo."}
+            if !self.focused(){return "Editor sem confirmação de segurança."}
+            let Ok(selection)=self.field.selection()else{return "Seleção AX deixou de estar disponível."};
+            let len=old.encode_utf16().count();
+            let want=if initial{Range{start:at as isize,len:len as isize}}else{Range{start:(at+len) as isize,len:0}};
+            if selection!=want{return "Cursor ou seleção mudou. Inserção suspensa."}
+            match self.field.count(){
+                Err(_)=>"O editor parou de informar o tamanho do texto.",
+                Ok(n) if n!=self.other+len=>"A contagem de caracteres mudou.",
+                _=>"O editor não confirmou a leitura do trecho protegido."
+            }
+        }
+        fn may_settle(&self,at:usize,old:&str,new:&str)->bool{
+            if !self.focused(){return false}
+            let before=old.encode_utf16().count();
+            let after=new.encode_utf16().count();
+            let Ok(cursor)=self.field.selection()else{return false};
+            let Ok(count)=self.field.count()else{return false};
+            // A delayed AX publication can expose the old selection, or the
+            // insertion cursor. A different range or owner is never adopted.
+            let cursor_ok=cursor==Range{start:at as isize,len:before as isize}
+                || cursor==Range{start:(at+before) as isize,len:0}
+                || cursor==Range{start:(at+after) as isize,len:0};
+            cursor_ok && (count==self.other+before || count==self.other+after) && self.focused()
+        }
         fn direct(&self) -> bool {
             self.direct
         }
         fn owns_value(&self)->bool{
-            !self.direct && self.other==0 && bundle(self.pid)=="com.openai.codex"
+            self.native_at.is_none() && !self.direct && self.other==0 && bundle(self.pid)=="com.openai.codex"
         }
         fn unicode(&mut self, delta: &str) -> bool {
+            if let Some(at)=self.native_at {
+                // A native block appends at a caret. It never changes an AX
+                // selection or attempts to erase a previously posted event.
+                if !self.post_block(at,delta) { return false }
+                self.expected.push_str(delta);
+                return true
+            }
             // Only this session owns the complete, initially empty plain field.
             if self.direct || self.other != 0 || !self.focused() {
                 return false;
@@ -968,23 +1044,67 @@ mod dictation {
             }
         }
     }
+    impl Destination {
+        fn post_block(&self, at:usize, block:&str)->bool {
+            let text:Vec<u16>=block.encode_utf16().collect();
+            if text.is_empty() || text.len()>16 || self.native_at!=Some(at) {
+                return false
+            }
+            unsafe {
+                // Prepare both halves before the last check. Use a printable
+                // physical key (A), never Return, Tab, a modifier or a shortcut.
+                let Ok(down)=own(CGEventCreateKeyboardEvent(null_mut(),0,true)) else{return false};
+                let Ok(up)=own(CGEventCreateKeyboardEvent(null_mut(),0,false)) else{return false};
+                CGEventSetFlags(down.0,0);
+                CGEventSetFlags(up.0,0);
+                CGEventKeyboardSetUnicodeString(down.0,text.len(),text.as_ptr());
+                let cursor=at+self.expected.encode_utf16().count();
+                let gate=crate::native_text::Gate {
+                    enabled:self.native_at.is_some(),
+                    codex:bundle(self.pid)=="com.openai.codex"
+                        && self.field.get("AXRole").and_then(|r|r.as_text()).as_deref()==Ok("AXTextArea"),
+                    permission:posting_allowed() && target_access(self.pid).is_ok(),
+                    unchanged:self.check(at,&self.expected,false),
+                    focused:self.focused(),
+                    selection:match self.field.selection(){
+                        Ok(r) if r.start==cursor as isize=>r.len,
+                        _=>return false,
+                    },
+                    modifiers:CGEventSourceFlagsState(0) | CGEventSourceFlagsState(1),
+                };
+                if !gate.allows() || front()!=self.pid {return false}
+                // macOS targets a PID, not a control. Focus can still race
+                // delivery. Never repeat an uncertain pair or switch routes.
+                CGEventPostToPid(self.pid,down.0);
+                CGEventPostToPid(self.pid,up.0);
+                true
+            }
+        }
+    }
     pub struct Session {
         d: Dictation,
         _tree:Option<TreeLease>,
         field: Destination,
         previous: String,
+        before: String,
+        native: bool,
+        chunks: crate::native_text::Chunks,
+
     }
     impl Session {
         pub fn open(pid:i32,compatible:bool)->Result<Self,String>{
-            Self::open_checked(pid,compatible,false)
+            Self::open_checked(pid,compatible,false,false)
         }
         pub fn empty_only(pid:i32)->Result<Self,String>{
-            Self::open_checked(pid,false,true)
+            Self::open_checked(pid,false,true,false)
         }
         pub fn empty_only_with_mode(pid:i32, compatible:bool)->Result<Self,String>{
-            Self::open_checked(pid,compatible,true)
+            Self::open_checked(pid,compatible,true,false)
         }
-        fn open_checked(pid: i32, compatible: bool, empty:bool) -> Result<Self, String> {
+        pub fn open_dictation(pid:i32, compatible:bool, opt_in:bool)->Result<Self,String>{
+            Self::open_checked(pid, compatible, false, opt_in)
+        }
+        fn open_checked(pid: i32, compatible: bool, empty:bool, opt_in:bool) -> Result<Self, String> {
             unsafe {
                 if pid <= 0 || pid == std::process::id() as i32 || front() != pid {
                     return Err("Foque o campo de destino antes de ditar.".into());
@@ -1002,19 +1122,49 @@ mod dictation {
                 }
                 let window = app.get("AXFocusedWindow").map_err(|_|"Janela ativa indisponível.".to_string())?;
                 if !window.belongs_to(pid){return Err("Janela fora do destino.".into())}
-                let range = field.selection().map_err(|_|"Cursor não disponível. Clique na caixa de texto.")?;
-                let at = range.start as usize;
-                let len = range.len as usize;
-                let count = field.count().map_err(|_|"O campo não informou o tamanho do texto. Use a prévia local.")?;
-                if empty && (count!=0 || at!=0 || len!=0){return Err("Teste requer campo vazio e cursor no início.".into());}
-                if len > 4096 || at + len > count {
-                    return Err(INCOMPAT.into());
+                // The AXValue may contain an actual draft. Never ask for that
+                // attribute or infer emptiness from a placeholder or the caret.
+                let count=field.count().map_err(|_|"O tamanho AX está ausente. Não foi possível confirmar o conteúdo. Use a prévia.".to_string())?;
+                let range=field.selection().map_err(|_|"Seleção AX indisponível. Clique na caixa de mensagem.".to_string())?;
+                let at=usize::try_from(range.start).map_err(|_|"Cursor inválido.")?;
+                let len=usize::try_from(range.len).map_err(|_|"Seleção inválida.")?;
+                if empty && count != 0 {
+                    let kind = if count == 1 {
+                        "1 unidade UTF-16 pode ser texto, marcador ou quebra. Vazio não comprovado."
+                    } else {
+                        "Conteúdo ou marcador presente. Vazio não comprovado."
+                    };
+                    return Err(format!("{kind} AX contagem={count}, cursor={at}, seleção={len}."));
                 }
-                let direct =
+                if empty && (at!=0 || len!=0){return Err(format!("Contagem zero com cursor={at} e seleção={len}. Posição inicial não confirmada."))}
+                if len>4096 || at.checked_add(len).is_none_or(|sum|sum>count){return Err("Cursor ou seleção incompatível com o tamanho AX.".into())}
+                if !field.supports_range(){return Err("Sem leitura por intervalo AX. Inserção indisponível; use a prévia local.".into())}
+                let selected =
                     field.writable("AXSelectedTextRange") && field.writable("AXSelectedText");
                 let codex_empty=count==0 && bundle(pid)=="com.openai.codex" && field.get("AXRole").and_then(|r|r.as_text()).is_ok_and(|r|matches!(r.as_str(),"AXTextArea"|"AXTextField"));
-                if !direct && (!(compatible||codex_empty) || count != 0 || !field.writable("AXValue")) {
+                // Choose exactly one route before writing. An accepted AX event
+                // without readback must never cause a second mutation.
+                let native = opt_in && !empty && bundle(pid)=="com.openai.codex";
+                if native {
+                    if len != 0 {return Err("Retire a seleção antes de usar digitação Unicode.".into());}
+                    if field.get("AXRole").and_then(|r|r.as_text()).as_deref()!=Ok("AXTextArea") {
+                        return Err("Digitação Unicode exige uma caixa de texto comum do Codex.".into());
+                    }
+                    if !posting_allowed(){return Err("Postagem não autorizada. Use a prévia local.".into());}
+                }
+                let direct = !native && selected && !(codex_empty && at == 0 && len == 0
+                    && field.writable("AXValue"));
+                if !native && !direct && count!=0{
+                    return Err("Campo com texto ou marcador sem seleção gravável. Não substituí o conteúdo.".into());
+                }
+                if !native && !direct && (!(compatible||codex_empty) || count != 0 || !field.writable("AXValue")) {
                     return Err("Sem escrita direta. Ative Compatibilidade em Ditado e use um campo vazio com AXValue gravável.".into());
+                }
+                if front()!=pid || target_access(pid).is_err()
+                    || !app.get("AXFocusedUIElement").is_ok_and(|v|CFEqual(v.0,field.0)!=0)
+                    || !app.get("AXFocusedWindow").is_ok_and(|v|CFEqual(v.0,window.0)!=0)
+                    || !field.editable() || field.count()!=Ok(count) || field.selection()!=Ok(range){
+                    return Err("O destino mudou durante a captura. Pare e tente novamente.".into())
                 }
                 let previous = field.read(range)?;
                 let l = at.min(16);
@@ -1033,6 +1183,7 @@ mod dictation {
                     field,
                     window,
                     expected: String::new(),
+                    native_at:native.then_some(at),
                     direct,
                     other: count - len,
                     left,
@@ -1040,14 +1191,14 @@ mod dictation {
                 };
                 let d = Dictation::new(at, previous.clone());
                 if !field.check(at, &previous, true) {
-                    return Err(INCOMPAT.into());
+                    return Err(field.failure_stage(at,&previous,true).into());
                 }
-                Ok(Self { d, _tree:tree, field, previous })
+                Ok(Self { d, _tree:tree, field, previous, before:String::new(), native, chunks:Default::default() })
             }
         }
         pub fn clear_probe(mut self)->Result<(),String>{
             self.test_empty()?;
-            self.d.patch(&mut self.field,"")
+            self.d.patch(&mut self.field,"")?;self.wait_for_probe()
         }
         pub fn test_empty(&self) -> Result<(), String> {
             if self.field.other == 0 && self.previous.is_empty() {
@@ -1060,28 +1211,95 @@ mod dictation {
             if !self.d.active() {
                 return "Inserção suspensa • confira a prévia";
             }
+            if self.native {return "Unicode • prévia local, apenas ditado final no campo"}
+            if self.d.pending(){return "Escrita enviada • aguardando confirmação AX"}
             if self.d.modified(){
                 return "Prévia confirmada no campo";
             }
             if self.field.direct {
-                "AX direto • aguardando prévia"
+                "AXSelectedText • aguardando prévia"
             } else {
-                "AX compatível • aguardando prévia"
+                "AXValue • aguardando prévia"
             }
         }
+        fn metadata(&self) -> String {
+            if !self.field.focused() { return "destino alterado".into(); }
+            let count = self.field.field.count().map(|n| n.to_string()).unwrap_or_else(|_| "?".into());
+            let selection = self.field.field.selection()
+                .map(|r| format!("{},{}",r.start,r.len)).unwrap_or_else(|_| "?".into());
+            format!("n={count} seleção={selection}")
+        }
+        fn begin_write(&mut self) {
+            if self.d.active() && !self.pending() {
+                self.before = self.metadata();
+            }
+        }
+        pub fn native(&self)->bool { self.native }
         pub fn preview(&mut self, text: &str) -> Result<(), String> {
+            if self.native { return Err("Modo Unicode aceita somente o resultado final.".into()) }
+            self.begin_write();
             self.d.preview(&mut self.field, text)
         }
+        // Only for command-line diagnostics, never called by an egui frame.
+        pub fn wait_for_probe(&mut self)->Result<(),String>{
+            while self.pending(){
+                std::thread::sleep(std::time::Duration::from_millis(16));
+                if !self.tick(){return Err(self.failure().into())}
+            }
+            Ok(())
+        }
+        pub fn pending(&self)->bool { self.d.active() && (self.d.pending() || self.chunks.more()) }
+        pub fn failure(&self) -> String {
+            if front()!=self.field.pid {return "Aplicativo em foco mudou. Inserção suspensa.".into()}
+            if target_access(self.field.pid).is_err(){return "Destino sem autorização confirmada.".into()}
+            if !self.field.focused(){return "Campo, janela ou proteção mudou. Inserção suspensa.".into()}
+            let method=if self.native {"Unicode PID"}else if self.field.direct {"AXSelectedText"} else {"AXValue"};
+            let after=self.metadata();
+            let status=if self.native {
+                "Envio Unicode interrompido. Confira foco, cursor, modificadores e autorização de postagem."
+            } else if self.before==after {
+                "Metadados inalterados. Escrita sem confirmação."
+            } else {
+                "Cursor, contagem ou trecho sem confirmação."
+            };
+            format!("{status} {method} antes [{}] depois [{after}]. Confira o campo. Sem repetição.", self.before)
+        }
         pub fn tick(&mut self) -> bool {
+            if self.native && self.d.active() && !self.d.pending() && !self.chunks.more() {
+                let Some(at)=self.field.native_at else {return false};
+                if !self.field.check(at,&self.field.expected,false) {
+                    self.d.invalidate();
+                    return false
+                }
+            }
+            if self.native && self.d.active() && !self.d.pending() && self.chunks.more() {
+                self.begin_write();
+                // Consume before dispatch. No retry, no fallback to AX or clipboard.
+                let block = format!("{}{}", self.field.expected, self.chunks.consume().unwrap());
+                if self.d.patch(&mut self.field,&block).is_err() {
+                    self.d.invalidate();
+                    return false
+                }
+            }
+            if self.d.pending(){return self.d.settle(&self.field)}
             if self.d.active() && !self.field.focused() {
                 self.d.invalidate();
             }
             self.d.active()
         }
         pub fn patch(&mut self, text: &str) -> Result<(), String> {
+            if self.native {
+                if self.pending() || !self.d.active() || !self.field.expected.is_empty() {
+                    return Err("Envio suspenso. Revise o campo e o resultado em Ditado.".into());
+                }
+                self.chunks=crate::native_text::Chunks::new(text)?;
+                return Ok(())
+            }
+            self.begin_write();
             self.d.patch(&mut self.field, text)
         }
         pub fn cancel(mut self) -> Result<(), String> {
+            if self.native {return Ok(())}
             if !self.field.direct && self.d.modified() {
                 return Err(
                     "Prévia mantida para proteger o campo compatível. Revise manualmente.".into(),

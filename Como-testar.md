@@ -21,13 +21,15 @@ Mantenha as pastas `model` e `llm` ao lado do executável quando usar os ZIPs. N
 
 ## Ditado no campo de mensagem do Codex ou ChatGPT no Mac
 
-1. Encerre cópias anteriores com **⌘ Q** e abra o VozCapital 0.3.5. Confira **Inserir ao vivo no campo de origem** e o atalho no painel. O padrão do Mac é **Control + Shift + R**.
+1. Encerre cópias anteriores com **⌘ Q** e abra o VozCapital 0.3.6. Confira **Inserir ao vivo no campo de origem** e o atalho no painel. O padrão do Mac é **Control + Shift + R**.
 2. Se a prévia aparece no VozCapital e a caixa do Codex continua vazia, confira o acesso dessa instalação no painel. Se **Autorizar ChatGPT / Codex** não abrir outro aviso no macOS 27.3, abra **Ajustes do Sistema → Privacidade e Segurança → Ignorar Proteção do Sistema e dos Apps**. Clique em **+** e procure **VozCapital** em **Solicitações recentes**. Se estiver na lista principal, abra os detalhes dessa entrada. Quando o sistema oferecer **Escolher Apps**, selecione somente **ChatGPT**, que nesta instalação corresponde a `com.openai.codex`. Não é necessário controlar o Mac inteiro. Veja as [opções de acesso por aplicativo da Apple](https://support.apple.com/pt-br/149699).
 3. Com o acesso confirmado, clique em **Testar sem microfone** e volte à caixa de mensagem **vazia** em até quatro segundos. Mantenha o cursor parado. O resultado esperado é “Teste” seguido de “Teste local.” uma única vez. Confira e remova a frase. O teste recusa campos ocupados.
 4. Selecione **Original** e português. No campo vazio, pressione **Control + Shift + R**, fale por alguns segundos e pressione novamente para finalizar. Para iniciar pelo botão **Iniciar ditado**, volte à caixa em até quatro segundos. A primeira gravação pode pedir permissão de microfone.
-5. A compatibilidade com o Codex é automática quando o campo está vazio e oferece uma forma de escrita verificável. Se o foco mudar, o editor recusar a atualização ou o cursor sair do trecho, revise o texto antes de usar **Copiar** e **⌘ V**.
+5. O modo de inserção ao vivo registra o destino antes de abrir o microfone. Aguarde a confirmação do campo. O VozCapital espera até 360 ms pelo retorno do editor a cada alteração. Se a inserção parar, confira o trecho antes de copiar para evitar duplicação.
 
-O aplicativo não envia a mensagem. O teste com Whisper local, áudio de exemplo e editor simulado confirmou duas prévias e uma versão final. A inserção real no Codex ainda depende da validação no aplicativo autorizado. Uma fala curta pode terminar antes da primeira prévia.
+Para receber prévias na caixa, deixe **digitação Unicode do resultado final** desligada. Essa opção alternativa mantém a prévia no VozCapital e tenta digitar apenas ao finalizar. Se o foco mudar no instante da entrega, o macOS pode direcionar um bloco de texto a outro campo do mesmo aplicativo.
+
+O teste sem microfone exige que o editor informe uma caixa vazia e o cursor no início. Mesmo um marcador invisível pode impedir o teste. O ditado normal permite inserir no cursor em campos compatíveis. Não selecione um trecho que deseja manter. O aplicativo não envia a mensagem. Confira o [guia de teste do editor](VozCapital-fonte/LIVE.md).
 
 No Windows e Linux, a entrega ao editor ocorre ao finalizar. Use o atalho configurado com o cursor no campo de destino ou copie o resultado manualmente.
 

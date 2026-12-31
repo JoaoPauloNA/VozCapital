@@ -1,4 +1,4 @@
-# VozCapital 0.3.5 para macOS
+# VozCapital 0.3.6 para macOS
 
 O VozCapital converte fala em texto no Mac com Whisper Base multilíngue. Para experimentar sem usar o microfone, abra **VozCapital.app** com dois cliques, escolha **Importar mídia** e selecione um arquivo com fala. Para MP3, M4A, AIFF, MOV e MP4, o macOS converte o áudio temporariamente em WAV pelo afconvert. A compatibilidade depende do codec. Você também pode arrastar o WAV para a janela. O primeiro resultado aparece em **Início**. O reconhecimento funciona offline com o modelo incluído.
 
@@ -140,10 +140,10 @@ Se o pedido ficar pendente, confira Ajustes do Sistema › Privacidade e Seguran
 
 Ao iniciar e antes de cada escrita, o VozCapital consulta silenciosamente o identificador do aplicativo em foco. No macOS 27.3, cada destino exige acesso próprio. Uma consulta inconclusiva bloqueia a escrita. Em sistemas anteriores sem essa API, vale a autorização tradicional. O botão de autorização é exclusivo do ChatGPT / Codex.
 
-## Ditado na mensagem do Codex · 0.3.5
+## Ditado na mensagem do Codex · 0.3.6
 
 1. Use a mesma cópia assinada que recebeu a autorização. No painel confira o estado por aplicativo. Se o macOS não confirmar, clique em Autorizar ChatGPT / Codex e verifique a permissão específica dessa cópia em Ajustes. Depois de atualizar uma assinatura local, o sistema pode pedir nova autorização. A consulta de autorização não testa a escrita.
-2. Deixe a caixa de mensagem vazia com o cursor ativo. Use o atalho do painel (Control Shift R por padrão) e mantenha o foco no mesmo editor. A alternativa do botão permite voltar ao campo em quatro segundos. Se o Codex anunciar somente AXValue gravável, o VozCapital usa automaticamente essa via em mensagem vazia e confere o trecho, o cursor e o destino antes e depois de cada revisão.
+2. Deixe a caixa de mensagem vazia com o cursor ativo. Use o atalho do painel (Control Shift R por padrão) e mantenha o foco no mesmo editor. A alternativa do botão permite voltar ao campo em quatro segundos. Se o Codex anunciar AXValue gravável em caixa comprovadamente vazia, o VozCapital usa automaticamente essa via em mensagem vazia e confere o trecho, o cursor e o destino antes e depois de cada revisão.
 3. Ao trocar de campo ou editar o trecho, confira a prévia. Quando o campo não oferece contagem, seleção ou confirmação da alteração, a inserção é suspensa. O histórico permite recuperar o resultado se estiver habilitado.
 
 ### Diagnóstico opcional do próprio aplicativo
@@ -154,6 +154,10 @@ Somente após confirmar acesso, para teste assistido com foco já confirmado na 
 
 Se o Codex em foco não informar nenhum elemento focado depois da confirmação de acesso, o ditado tenta habilitar temporariamente a árvore de acessibilidade do Electron. O pedido se limita ao processo do Codex e pressupõe que o estado anterior possa ser consultado. Uma árvore já ativa é preservada. A sessão tenta restaurar o estado anterior ao terminar. Acesso não confirmado, versão incompatível ou foco inseguro interrompem a inserção. O recurso depende do comportamento da versão do editor e da autorização concedida a esta instalação no Mac.
 
-### Interpretar a inserção ao vivo na versão 0.3.5
+### Interpretar a inserção ao vivo na versão 0.3.6
 
 Com o cursor na caixa de mensagem, acione o atalho do painel. “Aguardando prévia” indica que o campo foi validado e que ainda falta confirmar o texto. “Prévia confirmada no campo” aparece após a alteração e a conferência do trecho. Se o foco mudar, pare e confira a edição. Se o painel mostrar apenas a prévia local, confira a solicitação recente da mesma cópia. O status do Terminal não comprova a permissão da janela. A assinatura local muda com o executável e uma cópia nova pode exigir nova confirmação.
+
+Na 0.3.6 o painel distingue a escrita pendente da confirmação pelo editor. Mantenha o cursor no destino até o fim. Se a confirmação falhar, confira o campo antes de copiar a transcrição. Consulte [LIVE.md](LIVE.md) para interpretar os diagnósticos de foco, seleção e contagem.
+
+No Codex, o modo padrão prioriza AXValue quando o campo está comprovadamente vazio e permite essa operação. Em Ajustes › Ditado, a opção **digitação Unicode do resultado final nesta sessão** começa desligada. Digite apenas com o cursor parado. O macOS entrega ao campo ativo do aplicativo. Evite trocar de foco durante o envio. Essa opção mantém as prévias no painel e só digita o resultado final de uma linha. Se a entrega ficar incerta, confira o campo antes de copiar. Sem histórico, o resultado de uma entrega suspensa fica somente em memória na página Ditado até outra sessão ou o encerramento. Leia [LIVE.md](LIVE.md) antes de usar.

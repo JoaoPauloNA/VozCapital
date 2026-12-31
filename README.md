@@ -6,15 +6,15 @@ No modo **Original**, o Whisper converte fala em texto. A reescrita opcional usa
 
 ![Reunião com falas sintéticas de duas fontes](Referencias/Interface.png)
 
-## Ditado ao vivo no Mac · 0.3.5
+## Ditado ao vivo no Mac · 0.3.6
 
 O atalho padrão **Control + Shift + R** deixa Option + Espaço livre para o Mini. O aplicativo indica o atalho ativo e permite escolher outra combinação em Ajustes. Para iniciar pelo botão, clique em **Iniciar ditado** e volte à caixa de texto em quatro segundos.
 
-A versão 0.3.5 distingue a prévia local do texto confirmado no campo. Se a autorização da sua instalação estiver em andamento, mantenha essa cópia até concluir o teste. Trocar um executável com assinatura local pode exigir nova autorização.
+A versão 0.3.6 distingue a prévia local do texto confirmado no campo. Se a autorização da sua instalação estiver em andamento, mantenha essa cópia até concluir o teste. Trocar um executável com assinatura local pode exigir nova autorização.
 
 No macOS 27.3, peça acesso apenas ao aplicativo de destino. Se não houver novo aviso, confira **Privacidade e Segurança → Ignorar Proteção do Sistema e dos Apps → + → Solicitações recentes → VozCapital** e escolha somente o destino. Para conferir a configuração, use **Testar sem microfone** e clique em um campo vazio. O resultado previsto é “Teste” seguido de “Teste local.” no mesmo trecho. O app não envia a mensagem. [Como configurar e testar](VozCapital-fonte/LIVE.md).
 
-No Codex, a versão 0.3.5 tenta localizar o editor ativo e habilita automaticamente uma via alternativa de escrita em campo vazio compatível. O teste recusa rascunhos. A permissão precisa ser confirmada no aplicativo aberto pelo Finder. Os testes com Whisper local e editor simulado verificaram duas prévias e um resultado final. A caixa real do Codex ainda precisa de validação. Windows e Linux fazem a inserção ao finalizar.
+O aplicativo fixa o destino antes de abrir o microfone e espera a confirmação de cada atualização por até 360 ms, sem repetir uma escrita incerta. A inserção padrão usa a Acessibilidade. A opção de digitação Unicode, desativada por padrão, entrega somente o texto final. Ela requer que o foco permaneça na mesma caixa até o último bloco. A atualização de prévias passou em testes controlados. A caixa real do Codex ainda precisa de validação. Windows e Linux fazem a inserção ao finalizar.
 
 O [servidor MCP](VozCapital-fonte/CLI.md#transcrever-uma-amostra-autorizada) oferece o Whisper local ao cliente apenas com `--allow-transcribe ARQUIVO`. O operador escolhe um WAV de até 60 segundos e 16 MiB ao iniciar o processo. O cliente recebe a transcrição e não pode trocar o arquivo.
 

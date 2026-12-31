@@ -12,6 +12,7 @@ fn target() -> Result<i32, &'static str> {
 }
 fn empty_editor() -> Result<mac::Session, String> {
     let pid = target()?;
+    println!("stage=target_confirmed");
     let session = mac::Session::empty_only(pid)?;
     session.test_empty()?;
     if target()? != pid {
@@ -59,10 +60,14 @@ fn probe(write: bool) -> Result<(), String> {
             return Err("stage=unexpected_synthetic_result".into());
         }
         if end == pcm.len() {
+            println!("stage=final_requested");
             field.patch(text)?;
+            field.wait_for_probe()?;
             println!("final=confirmed");
         } else {
+            println!("stage=preview_requested");
             field.preview(text)?;
+            field.wait_for_probe()?;
             if last != text {
                 println!("partial=confirmed");
             }

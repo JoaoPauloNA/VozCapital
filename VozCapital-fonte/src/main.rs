@@ -7,6 +7,12 @@ mod ancoras;
 mod cli;
 mod draw;
 #[cfg(target_os = "macos")]
+mod delivery;
+#[cfg(target_os = "macos")]
+mod native_text;
+#[cfg(target_os = "macos")]
+use delivery::{Outcome, Sample, Step};
+#[cfg(target_os = "macos")]
 mod live;
 #[cfg(target_os = "macos")]
 mod mac;
@@ -336,7 +342,11 @@ struct App {
     field_test: bool,
     key_active: bool,
     #[cfg(target_os = "macos")]
-    sample: Option<(Instant, mac::Session)>,
+    sample: Option<(Instant, mac::Session, Sample)>,
+    #[cfg(target_os = "macos")]
+    delivery: delivery::Delivery,
+    #[cfg(target_os="macos")]
+    native_opt_in: bool,
     capture: Capture,
     settings_menu: bool,
     return_page: usize,
@@ -454,6 +464,10 @@ impl App {
             key_active,
             #[cfg(target_os = "macos")]
             sample: None,
+            #[cfg(target_os="macos")]
+            delivery: delivery::Delivery::default(),
+            #[cfg(target_os="macos")]
+            native_opt_in: false,
             query: String::new(),
             expanded: None,
             dirty: false,
@@ -483,7 +497,27 @@ impl App {
             }
         }
     }
+    #[cfg(target_os = "macos")]
+    fn recover_final(&mut self, outcome: Outcome, reason: &str) {
+        if let Some(text) = self.delivery.resolve(outcome) {
+            self.studio.preview = text;
+            let storage = if self.locked || !self.db.history {
+                "Resultado somente em memória em Ditado. Copie antes de iniciar de novo ou sair."
+            } else {
+                "Resultado disponível em Ditado."
+            };
+            self.notice = format!("{reason} {storage} Confira o campo antes de copiar.");
+            self.visible = true;
+            self.page = 1;
+        }
+    }
     fn request_cancel(&mut self) {
+        #[cfg(target_os = "macos")]
+        if self.delivery.waiting() {
+            self.destination = None;
+            self.recover_final(Outcome::Canceled, "Confirmação cancelada.");
+            return;
+        }
         if self.countdown.take().is_some() {
             self.notice = "Início cancelado.".into();
             return;
@@ -495,6 +529,12 @@ impl App {
         } else {
             self.cancel();
         }
+    }
+    fn awaiting_final(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        { self.delivery.waiting() }
+        #[cfg(not(target_os = "macos"))]
+        { false }
     }
     fn destination_reset(&mut self) {
         #[cfg(target_os = "macos")]
@@ -511,6 +551,11 @@ impl App {
         }
     }
     fn cancel(&mut self) {
+        #[cfg(target_os="macos")]
+        if self.delivery.waiting() {
+            self.request_cancel();
+            return;
+        }
         self.countdown = None;
         self.revert_live();
         self.board.cancel();
@@ -539,6 +584,14 @@ impl App {
         self.chooser = false;
     }
     fn toggle(&mut self) {
+        self.toggle_from(None)
+    }
+    fn toggle_from(&mut self, origin:Option<i32>) {
+        #[cfg(target_os="macos")]
+        if (self.delivery.waiting() || self.sample.is_some()) && self.phase==Phase::Idle{
+            self.notice="Confira a confirmação do último trecho antes de iniciar.".into();
+            return;
+        }
         if self.studio.summary_task.is_some() {
             self.notice = "Aguarde ou cancele a geração do resumo em Reuniões.".into();
             return;
@@ -555,12 +608,19 @@ impl App {
                 self.target = if self.db.meeting || self.board.is_waiting() {
                     0
                 } else {
-                    mac::front()
+                    origin.unwrap_or_else(mac::front)
                 };
                 #[cfg(target_os = "macos")]
                 if self.target == std::process::id() as i32 && self.db.paste {
                     self.target = 0;
                     self.live_error="Escolha o campo em outro aplicativo antes de usar o atalho. Resultado no VozCapital.".into();
+                }
+                #[cfg(target_os = "macos")]
+                if self.target > 0 && self.target != std::process::id() as i32 && self.db.paste {
+                    match mac::Session::open_dictation(self.target, self.db.compatible, self.native_opt_in && self.studio.synthetic.is_none() && self.studio.preferences.is_none()) {
+                        Ok(v) => self.destination = Some(v),
+                        Err(e) => self.live_error = e,
+                    }
                 }
                 self.studio.application =
                     if self.target <= 0 || self.db.context.rules.trim().is_empty() {
@@ -579,16 +639,10 @@ impl App {
                         Err(e) => {
                             self.notice = e;
                             self.phase.cancel();
+                            self.destination_reset();
                             self.visible = true;
                             return;
                         }
-                    }
-                }
-                #[cfg(target_os = "macos")]
-                if self.target > 0 && self.target != std::process::id() as i32 && self.db.paste {
-                    match mac::Session::open(self.target, self.db.compatible) {
-                        Ok(v) => self.destination = Some(v),
-                        Err(e) => self.live_error = e,
                     }
                 }
                 match Recorder::start_for(&self.db.input) {
@@ -718,6 +772,10 @@ impl App {
         }
     }
     fn receive(&mut self) {
+        #[cfg(target_os="macos")]
+        if self.destination.as_ref().is_some_and(|d|d.pending()) && self.job.as_ref().is_some_and(|j|!j.cancel.load(Ordering::Acquire)){
+            return;
+        }
         let Some(job) = self.job.as_mut() else { return };
         if job.cancel.load(Ordering::Acquire) {
             if !matches!(job.rx.try_recv(), Err(mpsc::TryRecvError::Empty)) {
@@ -784,7 +842,9 @@ impl App {
             #[cfg(target_os = "macos")]
             let live_result = self.destination.take().map(|mut s| {
                 if self.db.paste {
-                    s.patch(&entry.text)
+                    let result=s.patch(&entry.text);
+                    if result.is_ok() && s.pending(){self.destination=Some(s)}
+                    result
                 } else {
                     s.cancel()
                         .and_then(|_| Err("Inserção desativada.".to_string()))
@@ -796,8 +856,20 @@ impl App {
             self.notice = if let Some(r) = live_result {
                 match r {
                     Ok(()) => {
-                        delivered = true;
-                        "Ditado concluído no campo de origem.".into()
+                        #[cfg(target_os="macos")]
+                        {
+                            delivered = self.delivery.sent(&entry.text, self.destination.is_some());
+                            if delivered {
+                                "Ditado concluído no campo de origem.".into()
+                            } else {
+                                "Resultado pronto • aguardando retorno do editor.".into()
+                            }
+                        }
+                        #[cfg(not(target_os="macos"))]
+                        {
+                            delivered = true;
+                            "Ditado concluído no campo de origem.".into()
+                        }
                     }
                     Err(err) => err,
                 }
@@ -826,21 +898,25 @@ impl App {
                 self.notice.push(' ');
                 self.notice.push_str(&output.warning);
             }
+            #[cfg(target_os="macos")]
+            let awaiting = self.delivery.waiting();
+            #[cfg(not(target_os="macos"))]
+            let awaiting = false;
             if !self.db.history || self.locked {
                 if draw {
                     self.notice
                         .push_str(" Legenda disponível em Desenho. Exporte para guardar.");
                 }
-                if !delivered
+                if !delivered && !awaiting
                     && (protected
                         || !self.db.paste
                         || self.db.context.restore
                         || self.studio.preferences.is_some())
                 {
                     self.studio.preview = entry.text.clone();
-                    self.notice.push_str(" Resultado disponível em Ditado.");
+                    self.notice.push_str(" Resultado somente em memória em Ditado. Copie antes de iniciar de novo ou sair.");
                 }
-                if !delivered
+                if !delivered && !awaiting
                     && !protected
                     && self.db.paste
                     && self.studio.preferences.is_none()
@@ -859,7 +935,7 @@ impl App {
                 self.dirty = true;
                 self.query.clear();
             }
-            if !delivered {
+            if !delivered && !awaiting {
                 self.page = if protected && !self.db.history {
                     1
                 } else if draw {
@@ -1105,7 +1181,7 @@ impl App {
                 );
                 if self.phase == Phase::Idle
                     && self.countdown.is_none()
-                    && self.sample.is_none()
+                    && self.sample.is_none() && !self.delivery.waiting()
                     && ui
                         .button("Testar sem microfone • escreve ‘Teste local.’ em 4 s")
                         .clicked()
@@ -1317,6 +1393,14 @@ impl App {
                 {
                     ui.label("Clique no campo e use o atalho exibido em Ajustes. Pelo botão, volte ao editor em quatro segundos.");
                     self.dirty|=ui.checkbox(&mut self.db.compatible,"Outros editores • usar AXValue em campo vazio. No Codex vazio a compatibilidade é automática.").changed();
+                    ui.separator();
+                    ui.add_enabled(self.phase == Phase::Idle && !self.delivery.waiting() && self.db.paste,
+                        egui::Checkbox::new(&mut self.native_opt_in, "Codex • digitação Unicode do resultado final nesta sessão"));
+                    ui.label("Digite apenas com o cursor parado. O macOS entrega ao campo ativo do aplicativo.");
+                    ui.label("A troca de foco durante a entrega pode levar texto ao campo errado. Use uma linha, sem seleção. A prévia permanece local. Se parar, confira o campo antes de copiar.");
+                    if self.native_opt_in && !mac::posting_allowed() {
+                        ui.label("Postagem indisponível com as permissões atuais. Use a prévia local.");
+                    }
                     ui.label("Use um campo vazio de texto simples. Revisões divergentes interrompem a escrita. Cancelar mantém o trecho nesse modo.");
                 }
                 if self.db.context.restore {
@@ -1503,7 +1587,7 @@ impl App {
                 ui.separator();
                 metadata(
                     ui,
-                    "VozCapital   /   0.3.5     •     Whisper Base + Qwen2.5",
+                    "VozCapital   /   0.3.6     •     Whisper Base + Qwen2.5",
                 );
             }
         }
@@ -1743,7 +1827,7 @@ impl eframe::App for App {
                         ) {
                             Ok(d) => {
                                 self.notice = d.status().into();
-                                self.sample = Some((Instant::now(), d));
+                                self.sample = Some((Instant::now(), d, Sample::Preview));
                             }
                             Err(e) => self.notice = e,
                         }
@@ -1758,39 +1842,68 @@ impl eframe::App for App {
             }
         }
         #[cfg(target_os = "macos")]
-        if let Some((time, mut dest)) = self.sample.take() {
-            if !dest.tick() {
-                self.notice = "Foco alterado. Teste interrompido.".into();
-            } else if time.elapsed() >= Duration::from_millis(1300) {
-                self.notice = match dest.patch("Teste local.") {
-                    Ok(()) => format!(
-                        "{} • teste concluído. Remova o trecho de teste.",
-                        dest.status()
-                    ),
-                    Err(e) => e,
-                }
-            } else {
-                self.sample = Some((time, dest));
+        if let Some((time, mut dest, mut sample)) = self.sample.take() {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.notice = "Teste cancelado. Confira o trecho já enviado.".into();
+                return;
             }
-            ctx.request_repaint_after(Duration::from_millis(50));
+            let active = dest.tick();
+            let ready = time.elapsed() >= Duration::from_millis(1300);
+            let mut step = sample.next(active, dest.pending(), ready);
+            if step == Step::Write {
+                if let Err(error) = dest.patch("Teste local.") {
+                    self.notice = error;
+                    return;
+                }
+                step = sample.next(true, dest.pending(), ready);
+            }
+            match step {
+                Step::Stop => self.notice = dest.failure(),
+                Step::Confirmed => self.notice = "Teste concluído e confirmado. Remova o trecho de teste.".into(),
+                Step::Wait => {
+                    self.notice = dest.status().into();
+                    self.sample = Some((time, dest, sample));
+                    ctx.request_repaint_after(Duration::from_millis(16));
+                }
+                Step::Write => unreachable!("a etapa final nunca reescreve"),
+            }
             return;
         }
         #[cfg(target_os = "macos")]
         if let Some(destination) = &mut self.destination {
-            if !destination.tick() && self.live_error.is_empty() {
-                self.live_error="Foco alterado. Inserção interrompida para proteger a edição. Texto final disponível no app.".into();
+            if self.delivery.waiting() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.request_cancel();
+                return;
+            }
+            let active = destination.tick();
+            if !active && self.live_error.is_empty() {
+                self.live_error = destination.failure();
+            }
+            if destination.pending() {
+                let _ = self.delivery.resolve(Outcome::Pending);
+                ctx.request_repaint_after(Duration::from_millis(16));
+            } else if self.phase == Phase::Idle {
+                self.destination = None;
+                if active && self.live_error.is_empty() {
+                    let _ = self.delivery.resolve(Outcome::Confirmed);
+                    self.notice = "Ditado confirmado no campo de origem.".into();
+                } else {
+                    let reason = self.live_error.clone();
+                    self.recover_final(Outcome::Rejected, &reason);
+                }
             }
         }
         if !matches!(self.page, 5 | 8 | 9) {
             self.settings_menu = false;
         }
-        if cli::take_show_request(ctx) {
+        if self.phase == Phase::Idle && !self.awaiting_final() && cli::take_show_request(ctx) {
             self.visible = true;
             mac::show();
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
         if self.countdown.is_none()
+            && !self.awaiting_final()
             && self.phase == Phase::Idle
             && self.studio.summary_task.is_none()
         {
@@ -1868,9 +1981,13 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.visible = false;
         }
-        match mac::action() {
+        #[cfg(target_os="macos")]
+        let (action,origin)=mac::action_with_origin();
+        #[cfg(not(target_os="macos"))]
+        let (action,origin)=(mac::action(),None);
+        match action {
             18 => self.visible = false,
-            1 if !self.db.hold || self.phase == Phase::Idle => self.toggle(),
+            1 if !self.db.hold || self.phase == Phase::Idle => self.toggle_from(origin),
             10 => self.toggle(),
             11 if self.db.hold && self.phase == Phase::Listening => self.toggle(),
             tag @ 30..=35 => {
@@ -2055,7 +2172,7 @@ impl eframe::App for App {
                         self.stop_playing();
                         std::process::exit(0)
                     }
-                    metadata(ui, "VozCapital  ·  0.3.5");
+                    metadata(ui, "VozCapital  ·  0.3.6");
                     ui.separator();
                     if !self.settings_menu && nav(ui, FOOTER, self.page) {
                         self.settings_menu = true;

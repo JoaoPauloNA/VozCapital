@@ -9,6 +9,8 @@ pub fn choose_key(first: usize, mut register: impl FnMut(usize) -> bool) -> Opti
     })
 }
 pub trait Field {
+    fn failure_stage(&self,_at:usize,_old:&str,_initial:bool)->&'static str{"O foco, a seleção ou o texto mudou."}
+    fn may_settle(&self, _at: usize, _old: &str, _new: &str) -> bool {false}
     fn owns_value(&self) -> bool {
         false
     }
@@ -26,6 +28,7 @@ pub struct Dictation {
     old: String,
     initial: bool,
     lost: bool,
+    pending: Option<(String,std::time::Instant)>,
 }
 impl Dictation {
     pub fn new(at: usize, old: String) -> Self {
@@ -34,15 +37,15 @@ impl Dictation {
             old,
             initial: true,
             lost: false,
+            pending: None,
         }
     }
     pub fn patch(&mut self, f: &mut impl Field, text: &str) -> Result<(), String> {
-        if self.lost || !f.check(self.at, &self.old, self.initial) {
+        if self.pending.is_some(){return Err("Aguarde a confirmação do editor.".into())}
+        if self.lost{return Err("Sessão suspensa. Nenhuma nova inserção. Confira o resultado local.".into())}
+        if !f.check(self.at,&self.old,self.initial){
             self.lost = true;
-            return Err(
-                "O foco, a seleção ou o texto mudou. Inserção suspensa. Confira o histórico."
-                    .into(),
-            );
+            return Err(format!("{} Confira o resultado local.",f.failure_stage(self.at,&self.old,self.initial)));
         }
         if !f.direct() {
             self.lost = true;
@@ -58,29 +61,48 @@ impl Dictation {
             }) else {
                 return Err("Revisão incompatível. Confira o trecho antes de copiar.".into());
             };
-            if text != self.old && (!f.unicode(delta) || !f.check(self.at, text, false)) {
-                return Err("Digitação não confirmada. Confira a prévia.".into());
+            if text == self.old {self.lost=false;return Ok(())}
+            if !f.unicode(delta){return Err("Escrita por AXValue não confirmada. Revise a prévia.".into())}
+        }else{
+            if self.old==text{return Ok(())}
+            self.lost=true;
+            f.replace(self.at,&self.old,text)?;
+        }
+        // A successful AX write can precede publication of the updated
+        // cursor and count. Never repeat that write. Poll only on later frames.
+        if !f.check(self.at,text,false){
+            if !f.may_settle(self.at,&self.old,text){
+                return Err("O editor não confirmou foco ou seleção após a escrita. Confira o histórico.".into())
             }
-            self.initial = false;
-            self.old = text.into();
-            self.lost = false;
-            return Ok(());
+            self.pending=Some((text.to_owned(),std::time::Instant::now()));
+            self.lost=false;
+            return Ok(())
         }
-        if self.old == text {
-            return Ok(());
+        self.confirm(text);
+        Ok(())
+    }
+    pub fn pending(&self)->bool{self.pending.is_some()}
+    pub fn settle(&mut self, f:&impl Field)->bool{
+        let Some((next,started))=self.pending.take() else{return self.active()};
+        if self.lost||started.elapsed()>=std::time::Duration::from_millis(360){
+            self.invalidate();
+            return false
         }
-        self.lost = true;
-        f.replace(self.at, &self.old, text)?;
-        if !f.check(self.at, text, false) {
-            return Err(
-                "O editor não confirmou o trecho inserido. Confira o resultado antes de copiar."
-                    .into(),
-            );
+        if f.check(self.at,&next,false){
+            self.confirm(&next);
+            return true
         }
+        if !f.may_settle(self.at,&self.old,&next){
+            self.invalidate();
+            return false
+        }
+        self.pending=Some((next,started));
+        true
+    }
+    fn confirm(&mut self,text:&str){
         self.old = text.into();
         self.initial = false;
         self.lost = false;
-        Ok(())
     }
     pub fn preview(&mut self, f: &mut impl Field, text: &str) -> Result<(), String> {
         if f.direct() {
